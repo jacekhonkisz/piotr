@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { waitUntil } from '@vercel/functions';
 import { generatePassword } from '../../../lib/user-credentials';
 import { MetaAPIService } from '../../../lib/meta-api-optimized';
 import logger from '../../../lib/logger';
@@ -168,6 +169,52 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ 
         error: 'At least one platform (Meta Ads or Google Ads) must be configured' 
       }, { status: 400 });
+    }
+
+    const { data: existingClients, error: existingClientsError } = await supabase
+      .from('clients')
+      .select('id, name, ad_account_id, google_ads_customer_id')
+      .eq('admin_id', user.id);
+
+    if (existingClientsError) {
+      console.error('Error loading existing clients for duplicate check:', existingClientsError);
+      return NextResponse.json({ error: 'Nie udało się sprawdzić istniejących klientów. Spróbuj ponownie.' }, { status: 500 });
+    }
+
+    const normalizeName = (value: unknown) => String(value || '').trim().toLowerCase();
+    const normalizeMetaId = (value: unknown) => String(value || '').trim().replace(/^act_/, '');
+    const normalizeGoogleId = (value: unknown) => String(value || '').replace(/\D/g, '');
+
+    const duplicateName = (existingClients || []).find(
+      c => normalizeName(c.name) === normalizeName(requestData.name)
+    );
+    if (duplicateName) {
+      return NextResponse.json({
+        error: `Klient o nazwie "${duplicateName.name}" już istnieje. Edytuj istniejącego klienta zamiast dodawać go ponownie.`,
+        code: 'DUPLICATE_CLIENT_NAME'
+      }, { status: 409 });
+    }
+
+    if (hasMetaData) {
+      const metaId = normalizeMetaId(requestData.ad_account_id);
+      const duplicateMeta = (existingClients || []).find(c => normalizeMetaId(c.ad_account_id) === metaId);
+      if (duplicateMeta) {
+        return NextResponse.json({
+          error: `Konto reklamowe Meta ${requestData.ad_account_id} jest już przypisane do klienta "${duplicateMeta.name}".`,
+          code: 'DUPLICATE_META_ACCOUNT'
+        }, { status: 409 });
+      }
+    }
+
+    if (hasGoogleAdsData) {
+      const googleId = normalizeGoogleId(requestData.google_ads_customer_id);
+      const duplicateGoogle = (existingClients || []).find(c => normalizeGoogleId(c.google_ads_customer_id) === googleId);
+      if (duplicateGoogle) {
+        return NextResponse.json({
+          error: `Konto Google Ads ${requestData.google_ads_customer_id} jest już przypisane do klienta "${duplicateGoogle.name}".`,
+          code: 'DUPLICATE_GOOGLE_ACCOUNT'
+        }, { status: 409 });
+      }
     }
 
     let finalMetaToken = null;
@@ -406,16 +453,17 @@ export async function POST(request: NextRequest) {
     // Progress is monitorable via GET /api/clients/[id]/data-status.
     logger.info(`🔄 Initializing portal data for new client ${newClient.id}...`);
     try {
-      const { initializeCurrentPeriodThenBackfill } = await import('@/lib/client-data-initializer');
+      const { initializeClientData } = await import('@/lib/client-data-initializer');
 
-      // AWAIT the current-period warm so the new client's default dashboard is
-      // guaranteed populated when this request returns (a bare fire-and-forget
-      // promise is unreliable on serverless — the runtime may freeze it the
-      // instant we respond). Historical backfill is kicked off without blocking;
-      // the weekly collect-*-summaries crons back it up.
-      await initializeCurrentPeriodThenBackfill(newClient.id).catch(error => {
-        logger.error(`Failed to initialize portal data for ${newClient.id}:`, error);
-      });
+      // Must not block the response: the admin UI waits on this request and the
+      // full backfill can outlast the platform timeout. waitUntil keeps the
+      // function alive after responding (up to maxDuration); the weekly
+      // collect-*-summaries crons back up anything that is cut short.
+      waitUntil(
+        initializeClientData(newClient.id).catch(error => {
+          logger.error(`Failed to initialize portal data for ${newClient.id}:`, error);
+        })
+      );
 
       logger.info(`✅ Portal data initialization started for ${newClient.name}`);
       console.log(`📊 Portal data initialization started (current period + 12 months + 53 weeks)`);

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, AlertCircle, CheckCircle, Clock, RefreshCw, Key, Shield, Upload, Trash2, Image, Calendar, Mail, Facebook, Target } from 'lucide-react';
 import { MetaAPIService } from '../lib/meta-api-optimized';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
 import type { Database } from '../lib/database.types';
 import { getMonthBoundaries, getWeekBoundaries } from '../lib/date-range-utils';
 
@@ -15,11 +15,6 @@ interface EditClientModalProps {
   onUpdate: (clientId: string, updates: Partial<Client>) => Promise<void>;
   client: Client | null;
 }
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
 
 export default function EditClientModal({ isOpen, onClose, onUpdate, client }: EditClientModalProps) {
   const [formData, setFormData] = useState({
@@ -118,10 +113,16 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
       setSelectedPlatform('meta');
 
       // Fetch shared token info
-      fetch('/api/admin/shared-tokens')
-        .then(res => res.json())
-        .then(data => setSharedTokens(data))
-        .catch(() => {});
+      setSharedTokens(null);
+      supabase.auth.getSession()
+        .then(({ data: { session } }) =>
+          fetch('/api/admin/shared-tokens', {
+            headers: { 'Authorization': `Bearer ${session?.access_token || ''}` }
+          })
+        )
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => setSharedTokens(data?.meta && data?.google ? data : null))
+        .catch(() => setSharedTokens(null));
     }
   }, [client]);
 
@@ -930,7 +931,7 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
             </div>
 
             {/* Shared token status (always visible) */}
-            {sharedTokens && (
+            {sharedTokens?.meta && sharedTokens?.google && (
               <div className="space-y-2 mb-4">
                 <div className={`flex items-center justify-between text-xs px-3 py-2 rounded-md ${sharedTokens.meta.hasToken ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>
                   <span className="flex items-center">

@@ -20,12 +20,37 @@ if (!supabaseAnonKey) {
   throw new Error('Missing NEXT_PUBLIC_SUPABASE_ANON_KEY environment variable');
 }
 
+/**
+ * Supabase falls back to the project Site URL when a requested redirect is not
+ * allow-listed, so recovery links and auth errors (#error_code=otp_expired…) can
+ * land on any page. Left alone, this client would consume the recovery token and
+ * sign the user in without ever asking for a new password, so the URL must be
+ * handed to the reset page before the client initialises.
+ */
+function redirectStrayRecoveryLink(): boolean {
+  if (typeof window === 'undefined') return false;
+
+  const { pathname, search, hash } = window.location;
+  if (pathname.startsWith('/auth/reset-password')) return false;
+
+  const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+  const queryParams = new URLSearchParams(search);
+  const isRecovery = hashParams.get('type') === 'recovery' || queryParams.get('type') === 'recovery';
+  const isAuthError = hashParams.has('error_code') || queryParams.has('error_code');
+  if (!isRecovery && !isAuthError) return false;
+
+  window.location.replace(`/auth/reset-password${search}${hash}`);
+  return true;
+}
+
+const isRedirectingRecoveryLink = redirectStrayRecoveryLink();
+
 // Client for browser usage (with RLS)
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: true,
+    detectSessionInUrl: !isRedirectingRecoveryLink,
     // Reduce token refresh frequency in development to minimize auth events
     ...(process.env.NODE_ENV === 'development' && {
       // Increase refresh threshold to reduce frequency of token refreshes

@@ -39,34 +39,51 @@ interface AddClientModalProps {
   onAdd: (client: Partial<Client>) => Promise<void>;
 }
 
+const INITIAL_ADD_CLIENT_FORM = {
+  name: '',
+  email: '',
+  company: '',
+  ad_account_id: '',
+  meta_access_token: '',
+  system_user_token: '',
+  google_ads_customer_id: '',
+  google_ads_refresh_token: '',
+  google_ads_system_user_token: '',
+  google_ads_enabled: false,
+  reporting_frequency: 'monthly' as 'monthly' | 'weekly' | 'weekly_monthly',
+  send_day: 5,
+  monthly_send_day: 5,
+  weekly_send_day: 1,
+  notes: ''
+};
+
+const INITIAL_VALIDATION_STATUS = {
+  meta: { status: 'idle' as const, message: '' },
+  google: { status: 'idle' as const, message: '' }
+};
+
+/** Reads a JSON error body, falling back to a readable message for HTML/timeout responses. */
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = await response.json();
+    return data?.error || fallback;
+  } catch {
+    if (response.status === 504 || response.status === 408) {
+      return 'Serwer nie odpowiedział na czas. Odśwież listę klientów i sprawdź, czy klient nie został już dodany.';
+    }
+    return `${fallback} (HTTP ${response.status})`;
+  }
+}
+
 function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    company: '',
-    ad_account_id: '',
-    meta_access_token: '',
-    system_user_token: '',
-    google_ads_customer_id: '',
-    google_ads_refresh_token: '',
-    google_ads_system_user_token: '',
-    google_ads_enabled: false,
-    reporting_frequency: 'monthly' as 'monthly' | 'weekly' | 'weekly_monthly',
-    send_day: 5,
-    monthly_send_day: 5,
-    weekly_send_day: 1,
-    notes: ''
-  });
+  const [formData, setFormData] = useState(INITIAL_ADD_CLIENT_FORM);
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
   const [loading, setLoading] = useState(false);
   const [validating, setValidating] = useState(false);
   const [validationStatus, setValidationStatus] = useState<{
     meta: { status: 'idle' | 'validating' | 'valid' | 'invalid'; message: string; };
     google: { status: 'idle' | 'validating' | 'valid' | 'invalid'; message: string; };
-  }>({ 
-    meta: { status: 'idle', message: '' },
-    google: { status: 'idle', message: '' }
-  });
+  }>(INITIAL_VALIDATION_STATUS);
   const [submitError, setSubmitError] = useState<string>('');
   const [stepError, setStepError] = useState<string>('');
   const [selectedPlatforms, setSelectedPlatforms] = useState<('meta' | 'google')[]>(['meta', 'google']);
@@ -98,6 +115,13 @@ function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
       send_day: frequency === 'monthly' ? prev.monthly_send_day : prev.weekly_send_day,
     }));
     setStepError('');
+  };
+
+  const resetValidation = (platform: 'meta' | 'google') => {
+    setValidationStatus(prev =>
+      prev[platform].status === 'idle' ? prev : { ...prev, [platform]: { status: 'idle', message: '' } }
+    );
+    setSubmitError('');
   };
 
   const togglePlatform = (platform: 'meta' | 'google') => {
@@ -168,9 +192,18 @@ function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
 
   const inputClass = 'h-10 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 text-sm text-[#101828] placeholder:text-[#98A2B3] shadow-sm outline-none transition focus:border-[#1F5EFF] focus:ring-2 focus:ring-[#BFD2FF]';
 
-  // Load shared tokens on mount
+  // The modal stays mounted while hidden, so every open must start from a clean
+  // form; otherwise the previous client's account IDs and "verified" status carry over.
   useEffect(() => {
     if (!isOpen) return;
+    setFormData(INITIAL_ADD_CLIENT_FORM);
+    setCurrentStep(1);
+    setValidationStatus(INITIAL_VALIDATION_STATUS);
+    setSubmitError('');
+    setStepError('');
+    setSelectedPlatforms(['meta', 'google']);
+    setUseCustomMetaToken(false);
+    setUseCustomGoogleToken(false);
     setLoadingTokens(true);
     supabase.auth.getSession()
       .then(({ data: { session } }) =>
@@ -350,7 +383,11 @@ function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
     const hasToken = isMeta ? sharedTokens?.meta?.hasToken : sharedTokens?.google?.hasRefreshToken;
     const preview = isMeta ? sharedTokens?.meta?.tokenPreview : sharedTokens?.google?.refreshTokenPreview;
     const isUsingCustom = isMeta ? useCustomMetaToken : useCustomGoogleToken;
-    const toggleCustom = () => isMeta ? setUseCustomMetaToken(!useCustomMetaToken) : setUseCustomGoogleToken(!useCustomGoogleToken);
+    const toggleCustom = () => {
+      if (isMeta) setUseCustomMetaToken(!useCustomMetaToken);
+      else setUseCustomGoogleToken(!useCustomGoogleToken);
+      resetValidation(platform);
+    };
 
     if (!hasToken) {
       return (
@@ -583,18 +620,18 @@ function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
                         <div className="grid gap-3 rounded-lg border border-[#DCE6FF] bg-[#F8FAFF] p-3">
                           <div>
                             <label className="mb-1 block text-xs font-medium text-[#475467]">System User Token</label>
-                            <input type="password" value={formData.system_user_token} onChange={(e) => setFormData({ ...formData, system_user_token: e.target.value })} className={inputClass} placeholder="EAA..." />
+                            <input type="password" value={formData.system_user_token} onChange={(e) => { setFormData({ ...formData, system_user_token: e.target.value }); resetValidation('meta'); }} className={inputClass} placeholder="EAA..." />
                           </div>
                           <div>
                             <label className="mb-1 block text-xs font-medium text-[#475467]">lub Meta Access Token (60 dni)</label>
-                            <input type="password" value={formData.meta_access_token} onChange={(e) => setFormData({ ...formData, meta_access_token: e.target.value })} className={inputClass} placeholder="EAA..." />
+                            <input type="password" value={formData.meta_access_token} onChange={(e) => { setFormData({ ...formData, meta_access_token: e.target.value }); resetValidation('meta'); }} className={inputClass} placeholder="EAA..." />
                           </div>
                         </div>
                       )}
 
                       <div>
                         <label className="mb-1.5 block text-sm font-medium text-[#344054]">ID konta reklamowego Meta *</label>
-                        <input type="text" required={selectedPlatforms.includes('meta')} value={formData.ad_account_id} onChange={(e) => setFormData({ ...formData, ad_account_id: e.target.value })} className={inputClass} placeholder="np. act_123456789" />
+                        <input type="text" required={selectedPlatforms.includes('meta')} value={formData.ad_account_id} onChange={(e) => { setFormData({ ...formData, ad_account_id: e.target.value }); resetValidation('meta'); }} className={inputClass} placeholder="np. act_123456789" />
                         <p className="mt-1 text-xs text-[#667085]">Ads Manager → Settings → Ad Account ID</p>
                       </div>
 
@@ -618,13 +655,13 @@ function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
                       {(useCustomGoogleToken || !sharedTokens?.google?.hasRefreshToken) && (
                         <div className="rounded-lg border border-[#DCE6FF] bg-[#F8FAFF] p-3">
                           <label className="mb-1 block text-xs font-medium text-[#475467]">Refresh Token</label>
-                          <input type="password" value={formData.google_ads_refresh_token} onChange={(e) => setFormData({ ...formData, google_ads_refresh_token: e.target.value })} className={inputClass} placeholder="1//..." />
+                          <input type="password" value={formData.google_ads_refresh_token} onChange={(e) => { setFormData({ ...formData, google_ads_refresh_token: e.target.value }); resetValidation('google'); }} className={inputClass} placeholder="1//..." />
                         </div>
                       )}
 
                       <div>
                         <label className="mb-1.5 block text-sm font-medium text-[#344054]">Google Ads Customer ID *</label>
-                        <input type="text" required={selectedPlatforms.includes('google')} value={formData.google_ads_customer_id} onChange={(e) => setFormData({ ...formData, google_ads_customer_id: e.target.value })} className={inputClass} placeholder="np. 123-456-7890" />
+                        <input type="text" required={selectedPlatforms.includes('google')} value={formData.google_ads_customer_id} onChange={(e) => { setFormData({ ...formData, google_ads_customer_id: e.target.value }); resetValidation('google'); }} className={inputClass} placeholder="np. 123-456-7890" />
                         <p className="mt-1 text-xs text-[#667085]">Google Ads → Account Settings</p>
                       </div>
 
@@ -636,16 +673,16 @@ function AddClientModal({ isOpen, onClose, onAdd }: AddClientModalProps) {
                     </div>
                   )}
                 </div>
-
-                {submitError && (
-                  <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    {submitError}
-                  </div>
-                )}
               </div>
             )}
           </div>
+
+          {currentStep === 2 && submitError && (
+            <div role="alert" className="flex items-start gap-2 border-t border-red-200 bg-red-50 px-6 py-3 text-sm text-red-800 sm:px-10">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
 
           <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-[#EAECF0] bg-white px-6 py-4 sm:px-10">
             {currentStep === 1 ? (
@@ -878,8 +915,7 @@ export default function AdminPage() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to add client');
+        throw new Error(await readErrorMessage(response, 'Nie udało się dodać klienta'));
       }
 
       const result = await response.json();

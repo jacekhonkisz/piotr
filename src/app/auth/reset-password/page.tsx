@@ -15,7 +15,7 @@ function stripRecoveryParamsFromUrl(): void {
   const url = new URL(window.location.href);
   let changed = false;
 
-  for (const key of ['token_hash', 'token', 'type', 'code']) {
+  for (const key of ['token_hash', 'token', 'type', 'code', 'error', 'error_code', 'error_description']) {
     if (url.searchParams.has(key)) {
       url.searchParams.delete(key);
       changed = true;
@@ -32,6 +32,16 @@ function stripRecoveryParamsFromUrl(): void {
 
 function decodeAuthError(value: string): string {
   return decodeURIComponent(value.replace(/\+/g, ' '));
+}
+
+function describeAuthError(code: string | null, description: string | null): string | undefined {
+  if (code === 'otp_expired') {
+    return 'Link wygasł lub został już użyty. Każdy link działa tylko raz — poproś o nowy.';
+  }
+  if (code === 'access_denied' || code === 'otp_disabled') {
+    return 'Ten link nie jest już ważny. Poproś o nowy link do resetowania hasła.';
+  }
+  return description ? decodeAuthError(description) : undefined;
 }
 
 export default function ResetPasswordPage() {
@@ -76,14 +86,19 @@ export default function ResetPasswordPage() {
     const bootstrap = async () => {
       if (typeof window === 'undefined') return;
 
-      if (window.location.hash.includes('error')) {
-        const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-        const desc = params.get('error_description');
-        markInvalid(desc ? decodeAuthError(desc) : undefined);
+      const url = new URL(window.location.href);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const errorCode = hashParams.get('error_code') || url.searchParams.get('error_code');
+      if (errorCode || hashParams.has('error')) {
+        markInvalid(
+          describeAuthError(
+            errorCode,
+            hashParams.get('error_description') || url.searchParams.get('error_description')
+          )
+        );
         return;
       }
 
-      const url = new URL(window.location.href);
       const tokenHash = url.searchParams.get('token_hash') || url.searchParams.get('token');
       const type = url.searchParams.get('type');
 
