@@ -6,6 +6,14 @@ import { evaluatePreSend } from './report-presend-guard';
 import { getPolishMonthName } from './email-helpers';
 import { bearerHeader } from './shared-secret';
 import logger from './logger';
+import {
+  getScheduleEntries,
+  getReportPeriod as computeReportPeriod,
+  isSendDay,
+  formatWeekLabel,
+  type ScheduleEntry,
+  type ReportFrequency
+} from './report-schedule';
 
 interface Client {
   id: string;
@@ -14,6 +22,10 @@ interface Client {
   contact_emails: string[];
   reporting_frequency: 'monthly' | 'weekly' | 'on_demand';
   send_day: number;
+  weekly_report_enabled?: boolean | null;
+  weekly_send_day?: number | null;
+  monthly_report_enabled?: boolean | null;
+  monthly_send_day?: number | null;
   last_report_sent_at: string | null;
   next_report_scheduled_at: string | null;
   api_status: string;
@@ -45,6 +57,10 @@ interface SendOverrideOptions {
   reviewRecipientOverride?: string;
   /** Allow re-sending a report for a period that was already sent (manual sends only). */
   allowDuplicate?: boolean;
+  /** Which template wording to use; defaults to monthly. */
+  reportKind?: 'weekly' | 'monthly';
+  /** Label of a weekly period, e.g. "23.11 – 29.11.2026". */
+  periodLabel?: string;
 }
 
 interface SystemSettings {
@@ -163,11 +179,17 @@ export class EmailScheduler {
       const clients = await this.getActiveClients();
       logger.info(`📊 Found ${clients.length} active clients`);
 
-      for (let i = 0; i < clients.length; i += SCHEDULED_SEND_CONCURRENCY) {
-        const batch = clients.slice(i, i + SCHEDULED_SEND_CONCURRENCY);
-        const batchResults = await Promise.all(batch.map(async (client) => {
+      // A client can have a weekly AND a monthly schedule: each is its own job.
+      // Both are independent, so a failure in one never blocks the other.
+      const jobs = clients.flatMap((client) =>
+        getScheduleEntries(client).map((entry) => ({ client, entry }))
+      );
+
+      for (let i = 0; i < jobs.length; i += SCHEDULED_SEND_CONCURRENCY) {
+        const batch = jobs.slice(i, i + SCHEDULED_SEND_CONCURRENCY);
+        const batchResults = await Promise.all(batch.map(async ({ client, entry }) => {
           try {
-            return await this.processClient(client);
+            return await this.processClient(client, entry);
           } catch (error) {
             const errorMsg = error instanceof Error ? error.message : 'Unknown error';
             return {
@@ -207,28 +229,20 @@ export class EmailScheduler {
   /**
    * Process a single client for scheduled email sending
    */
-  private async processClient(client: Client): Promise<{
+  private async processClient(baseClient: Client, entry: ScheduleEntry): Promise<{
     clientId: string;
     clientName: string;
     success: boolean;
     error?: string;
     period?: ReportPeriod;
   }> {
-    logger.info(`📧 Processing client: ${client.name} (${client.reporting_frequency})`);
-
-    // Skip on_demand clients
-    if (client.reporting_frequency === 'on_demand') {
-      logger.info(`⏭️ Skipping ${client.name} - on_demand frequency`);
-      return {
-        clientId: client.id,
-        clientName: client.name,
-        success: false,
-        error: 'On-demand frequency - no automatic sending'
-      };
-    }
+    // Work on a view of the client pinned to this schedule entry so logging,
+    // period math and dedup all use the frequency being processed.
+    const client: Client = { ...baseClient, reporting_frequency: entry.frequency, send_day: entry.sendDay };
+    logger.info(`📧 Processing client: ${client.name} (${entry.frequency}, day ${entry.sendDay})`);
 
     // Check if it's time to send
-    if (!this.shouldSendEmail(client)) {
+    if (!isSendDay(entry)) {
       logger.info(`⏭️ Skipping ${client.name} - not scheduled for today`);
       return {
         clientId: client.id,
@@ -285,7 +299,10 @@ export class EmailScheduler {
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const sendDetails = await this.sendProfessionalMonthlyReport(client, period);
+        const sendDetails = await this.sendProfessionalMonthlyReport(client, period, {
+          reportKind: entry.frequency,
+          periodLabel: entry.frequency === 'weekly' ? formatWeekLabel(period) : undefined
+        });
         
         // Update client's last sent date
         await this.updateClientLastSentDate(client.id);
@@ -335,54 +352,12 @@ export class EmailScheduler {
   }
 
   /**
-   * Check if it's time to send an email for this client
+   * Report period for a client's schedule (UTC, previous full month / Mon–Sun week).
    */
-  private shouldSendEmail(client: Client): boolean {
-    const today = new Date();
-    const currentDay = today.getDate();
-    const currentWeekday = today.getDay(); // 0 = Sunday, 1 = Monday, etc.
-
-    if (client.reporting_frequency === 'monthly') {
-      return currentDay === client.send_day;
-    } else if (client.reporting_frequency === 'weekly') {
-      // Convert to Monday=1, Sunday=7 format
-      const weekday = currentWeekday === 0 ? 7 : currentWeekday;
-      return weekday === client.send_day;
-    }
-
-    return false;
-  }
-
-  /**
-   * Get the report period for a client
-   */
-  private getReportPeriod(client: Client): ReportPeriod | null {
-    const today = new Date();
-    
-    if (client.reporting_frequency === 'monthly') {
-      const previousMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-      
-      return {
-        start: this.toLocalDateKey(previousMonth),
-        end: this.toLocalDateKey(lastDayOfMonth)
-      };
-    } else if (client.reporting_frequency === 'weekly') {
-      const todayWeekday = today.getDay();
-      const daysBackToMonday = todayWeekday === 0 ? 6 : todayWeekday - 1;
-      const lastMonday = new Date(today);
-      lastMonday.setDate(today.getDate() - daysBackToMonday - 7);
-      
-      const lastSunday = new Date(lastMonday);
-      lastSunday.setDate(lastMonday.getDate() + 6);
-      
-      return {
-        start: this.toLocalDateKey(lastMonday),
-        end: this.toLocalDateKey(lastSunday)
-      };
-    }
-
-    return null;
+  private getReportPeriod(client: Client, frequency?: ReportFrequency): ReportPeriod | null {
+    const freq = frequency ?? (client.reporting_frequency === 'weekly' ? 'weekly' : client.reporting_frequency === 'monthly' ? 'monthly' : null);
+    if (!freq) return null;
+    return computeReportPeriod(freq);
   }
 
   private toLocalDateKey(date: Date): string {
@@ -522,7 +497,7 @@ export class EmailScheduler {
         reportData,
         pdfBuffer,
         undefined,
-        { ...options, cc: ccRecipients }
+        { ...options, cc: ccRecipients, reportKind: options?.reportKind, periodLabel: options?.periodLabel }
       );
 
       if (!emailResult.success) {
@@ -750,7 +725,9 @@ export class EmailScheduler {
       const startDate = new Date(period.start);
       const monthName = getPolishMonthName(startDate.getUTCMonth() + 1);
       const year = startDate.getUTCFullYear();
-      const subject = `Podsumowanie miesiąca - ${monthName} ${year} | ${client.name}`;
+      const subject = client.reporting_frequency === 'weekly'
+        ? `Podsumowanie tygodnia - ${formatWeekLabel(period)} | ${client.name}`
+        : `Podsumowanie miesiąca - ${monthName} ${year} | ${client.name}`;
 
       const recipients = result.recipients?.length
         ? result.recipients
@@ -854,21 +831,7 @@ export class EmailScheduler {
   private async getActiveClients(): Promise<Client[]> {
     const { data, error } = await this.supabase
       .from('clients')
-      .select(`
-        id,
-        name,
-        email,
-        contact_emails,
-        reporting_frequency,
-        send_day,
-        last_report_sent_at,
-        next_report_scheduled_at,
-        api_status,
-        admin_id,
-        google_ads_enabled,
-        google_ads_customer_id,
-        meta_access_token
-      `)
+      .select('*')
       .eq('api_status', 'valid')
       .neq('reporting_frequency', 'on_demand');
 
@@ -898,21 +861,34 @@ export class EmailScheduler {
   }> {
     try {
       // Get client
-      const { data: client, error: clientError } = await this.supabase
+      const { data: loadedClient, error: clientError } = await this.supabase
         .from('clients')
         .select('*')
         .eq('id', clientId)
         .single();
+      let client = loadedClient as Client | null;
 
       if (clientError || !client) {
         return { success: false, error: 'Client not found' };
       }
 
-      // Use provided period or calculate default
-      const reportPeriod = period || this.getReportPeriod(client);
+      // Use provided period or calculate default (monthly wins when both are on)
+      const entries = getScheduleEntries(client);
+      const defaultEntry = entries.find((e) => e.frequency === 'monthly') ?? entries[0];
+      const reportPeriod = period || this.getReportPeriod(client, defaultEntry?.frequency);
       if (!reportPeriod) {
         return { success: false, error: 'Could not determine report period' };
       }
+      const spanDays = Math.round(
+        (Date.parse(`${reportPeriod.end}T00:00:00Z`) - Date.parse(`${reportPeriod.start}T00:00:00Z`)) / 86_400_000
+      ) + 1;
+      const manualKind: 'weekly' | 'monthly' = spanDays <= 7 ? 'weekly' : 'monthly';
+      client = { ...client, reporting_frequency: manualKind };
+      options = {
+        ...options,
+        reportKind: manualKind,
+        periodLabel: manualKind === 'weekly' ? formatWeekLabel(reportPeriod) : undefined
+      };
 
       // Deduplication: block accidental double-sends for a period that was
       // already delivered, unless the admin explicitly allows a resend.

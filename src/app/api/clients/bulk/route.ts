@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { MetaAPIService } from '../../../../lib/meta-api-optimized';
 import { bearerHeader } from '../../../../lib/shared-secret';
+import { buildScheduleUpdate } from '../../../../lib/report-schedule';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -237,7 +238,12 @@ async function handleBulkRegenerateCredentials(clientIds: string[], results: any
 async function handleBulkChangeFrequency(clientIds: string[], frequency: string, results: any) {
   const { error } = await supabase
     .from('clients')
-    .update({ reporting_frequency: frequency })
+    .update(buildScheduleUpdate({
+      weekly_report_enabled: frequency === 'weekly',
+      weekly_send_day: 3,
+      monthly_report_enabled: frequency === 'monthly',
+      monthly_send_day: 5
+    }))
     .in('id', clientIds);
 
   if (error) {

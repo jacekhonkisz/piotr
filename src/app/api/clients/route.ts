@@ -4,6 +4,7 @@ import { waitUntil } from '@vercel/functions';
 import { generatePassword } from '../../../lib/user-credentials';
 import { MetaAPIService } from '../../../lib/meta-api-optimized';
 import logger from '../../../lib/logger';
+import { buildScheduleUpdate } from '../../../lib/report-schedule';
 
 // Give the new-client data initialization room to run before the serverless
 // function is recycled (current period warm + historical backfill kickoff).
@@ -386,8 +387,12 @@ export async function POST(request: NextRequest) {
       // The DB currently has a NOT NULL constraint on ad_account_id.
       // Google-only clients are valid, so store an empty string when Meta is not configured.
       ad_account_id: requestData.ad_account_id || '',
-      reporting_frequency: reportingFreq,
-      send_day: reportingFreq === 'on_demand' ? null : sendDay,
+      ...buildScheduleUpdate({
+        weekly_report_enabled: requestData.weekly_report_enabled ?? reportingFreq === 'weekly',
+        weekly_send_day: requestData.weekly_send_day ?? (reportingFreq === 'weekly' ? sendDay : 3),
+        monthly_report_enabled: requestData.monthly_report_enabled ?? reportingFreq === 'monthly',
+        monthly_send_day: requestData.monthly_send_day ?? (reportingFreq === 'monthly' ? sendDay : defaultSendDay)
+      }),
       notes: requestData.notes || null,
       generated_password: generatedPassword,
       generated_username: generatedUsername,

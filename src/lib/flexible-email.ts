@@ -1221,7 +1221,15 @@ Piotr Bajerlein`;
     },
     pdfBuffer: Buffer,
     provider?: EmailProvider,
-    options?: { reviewRecipientOverride?: string; reviewRecipientsOverride?: string[]; cc?: string[] }
+    options?: {
+      reviewRecipientOverride?: string;
+      reviewRecipientsOverride?: string[];
+      cc?: string[];
+      /** 'weekly' switches subject/heading/body wording; default is monthly. */
+      reportKind?: 'weekly' | 'monthly';
+      /** Human label of a weekly period, e.g. "23.11 – 29.11.2026". */
+      periodLabel?: string;
+    }
   ): Promise<{ success: boolean; messageId?: string; error?: string; provider: string; to?: string; redirectedTo?: string; cc?: string[] }> {
     
     // 🔒 MANDATORY VALIDATION: PDF must be provided
@@ -1244,11 +1252,13 @@ Piotr Bajerlein`;
       recipient,
       pdfSize: pdfBuffer.length
     });
+    const isWeekly = options?.reportKind === 'weekly' && !!options.periodLabel;
     const template = this.generateClientMonthlyReportTemplate(
       clientName,
       monthName,
       year,
-      reportData
+      reportData,
+      isWeekly ? { kind: 'weekly', label: options!.periodLabel! } : undefined
     );
 
     // `from` is intentionally left to sendEmail(), which knows the final
@@ -1262,7 +1272,10 @@ Piotr Bajerlein`;
     };
 
     if (pdfBuffer) {
-      const fileName = `Raport_${monthName}_${year}_${clientName.replace(/\s+/g, '_')}.pdf`;
+      const periodFilePart = isWeekly
+        ? `Tydzien_${options!.periodLabel!.replace(/[^0-9]+/g, '_').replace(/^_|_$/g, '')}`
+        : `${monthName}_${year}`;
+      const fileName = `Raport_${periodFilePart}_${clientName.replace(/\s+/g, '_')}.pdf`;
       emailData.attachments = [{
         filename: fileName,
         content: pdfBuffer,
@@ -1280,9 +1293,16 @@ Piotr Bajerlein`;
     clientName: string,
     monthName: string,
     year: number,
-    reportData: any
+    reportData: any,
+    weekly?: { kind: 'weekly'; label: string }
   ): { subject: string; html: string; text: string } {
-    const subject = `Podsumowanie miesiąca - ${monthName} ${year} | ${clientName}`;
+    // Weekly sends reuse the monthly layout; only the wording of the period changes.
+    const periodLabel = weekly ? `tydzień ${weekly.label}` : `${monthName} ${year}`;
+    const previousPeriodWord = weekly ? 'tygodnia' : 'miesiąca';
+    const previousPeriodNoun = weekly ? 'Poprzedni tydzień' : 'Poprzedni miesiąc';
+    const subject = weekly
+      ? `Podsumowanie tygodnia - ${weekly.label} | ${clientName}`
+      : `Podsumowanie miesiąca - ${monthName} ${year} | ${clientName}`;
     const sentAt = new Date();
     const sentAtLabel = sentAt.toLocaleString('pl-PL', {
       weekday: 'long',
@@ -1312,6 +1332,7 @@ Piotr Bajerlein`;
       totalValue: reportData.totalValue,
       monthName,
       year,
+      periodLabel,
       metaReservationValue: reportData.metaAds?.reservationValue ?? 0
     });
     const metricLabel = (
@@ -1653,7 +1674,7 @@ Piotr Bajerlein`;
                   </td>
                   <td valign="top">
                     <p class="header-title">${clientName}</p>
-                    <p class="header-subtitle">Raport za ${monthName} ${year}</p>
+                    <p class="header-subtitle">Raport za ${periodLabel}</p>
                     <p class="header-meta">Wysłano: ${sentAtLabel}</p>
                   </td>
                 </tr>
@@ -1664,7 +1685,7 @@ Piotr Bajerlein`;
               <div class="greeting">Dzień dobry,</div>
 
               <div class="intro">
-                <p>poniżej przesyłam podsumowanie najważniejszych danych z poprzedniego miesiąca.</p>
+                <p>poniżej przesyłam podsumowanie najważniejszych danych z poprzedniego ${previousPeriodWord}.</p>
 
                 <p>Szczegółowe raporty za działania znajdą Państwo w panelu klienta - <a href="${reportData.dashboardUrl}" class="cta-button">Otwórz panel klienta</a></p>
 
@@ -1763,7 +1784,7 @@ Piotr Bajerlein`;
                 </div>
                 ` : ''}
 
-                <p>Poprzedni miesiąc przyniósł nam łącznie <strong>${reportData.totalOnlineReservations.toLocaleString('pl-PL')} rezerwacji online</strong> o łącznej wartości ponad <strong>${Math.round(Number(reportData.totalOnlineValue) || 0).toLocaleString('pl-PL')} zł</strong>.</p>
+                <p>${previousPeriodNoun} przyniósł nam łącznie <strong>${reportData.totalOnlineReservations.toLocaleString('pl-PL')} rezerwacji online</strong> o łącznej wartości ponad <strong>${Math.round(Number(reportData.totalOnlineValue) || 0).toLocaleString('pl-PL')} zł</strong>.</p>
                 <p style="margin-bottom: 0;">Koszt pozyskania rezerwacji online zatem wyniósł: <strong>${reportData.onlineCostPercentage.toFixed(2)}%</strong>.</p>
               </div>
 
@@ -1791,11 +1812,11 @@ Piotr Bajerlein`;
     `;
 
     // Text version
-    const text = `${clientName} · ${monthName} ${year} · wysłano: ${sentAtLabel}
+    const text = `${clientName} · ${periodLabel} · wysłano: ${sentAtLabel}
 
 Dzień dobry,
 
-poniżej przesyłam podsumowanie najważniejszych danych z poprzedniego miesiąca.
+poniżej przesyłam podsumowanie najważniejszych danych z poprzedniego ${previousPeriodWord}.
 
 Szczegółowe raporty za działania znajdą Państwo w panelu klienta: ${reportData.dashboardUrl}
 
@@ -1843,7 +1864,7 @@ ${reportData.yoyComparison && (reportData.yoyComparison.googleAdsIncrease || rep
 Porównanie naszych wyników rok do roku wygląda następująco:
 ${reportData.yoyComparison.googleAdsIncrease ? `- Google Ads - wartość rezerwacji jest wyższa aż o ${reportData.yoyComparison.googleAdsIncrease.toFixed(0)}%.\n` : ''}${reportData.yoyComparison.metaAdsIncrease ? `- Facebook Ads - wartość rezerwacji jest wyższa aż o ${reportData.yoyComparison.metaAdsIncrease.toFixed(0)}%.\n` : ''}
 ` : ''}
-Poprzedni miesiąc przyniósł nam łącznie ${reportData.totalOnlineReservations.toLocaleString('pl-PL')} rezerwacji online o łącznej wartości ponad ${Math.round(Number(reportData.totalOnlineValue) || 0).toLocaleString('pl-PL')} zł.
+${previousPeriodNoun} przyniósł nam łącznie ${reportData.totalOnlineReservations.toLocaleString('pl-PL')} rezerwacji online o łącznej wartości ponad ${Math.round(Number(reportData.totalOnlineValue) || 0).toLocaleString('pl-PL')} zł.
 
 Koszt pozyskania rezerwacji online zatem wyniósł: ${reportData.onlineCostPercentage.toFixed(2)}%.
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { requireAdminAuth } from '../../../../lib/admin-auth';
+import { resolveScheduleUpdate, getReportPeriod } from '../../../../lib/report-schedule';
 
 export async function POST(request: NextRequest) {
   const guard = await requireAdminAuth(request);
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
     // Get client information
     const { data: client, error: clientError } = await supabase
       .from('clients')
-      .select('id, name, email, admin_id, reporting_frequency, send_day, api_status')
+      .select('*')
       .eq('id', clientId)
       .single();
 
@@ -50,24 +51,11 @@ export async function POST(request: NextRequest) {
     let reportPeriodStart: string;
     let reportPeriodEnd: string;
 
-    if (reportType === 'monthly') {
-      // Previous month
-      const prevMonth = new Date(scheduleDate.getFullYear(), scheduleDate.getMonth() - 1, 1);
-      const lastDayOfMonth = new Date(scheduleDate.getFullYear(), scheduleDate.getMonth(), 0);
-      reportPeriodStart = prevMonth.toISOString().split('T')[0]!;
-      reportPeriodEnd = lastDayOfMonth.toISOString().split('T')[0]!;
-    } else if (reportType === 'weekly') {
-      // Previous week (Monday to Sunday)
-      const todayWeekday = scheduleDate.getDay();
-      const daysBackToMonday = todayWeekday === 0 ? 6 : todayWeekday - 1;
-      const lastMonday = new Date(scheduleDate);
-      lastMonday.setDate(scheduleDate.getDate() - daysBackToMonday - 7);
-      
-      const lastSunday = new Date(lastMonday);
-      lastSunday.setDate(lastMonday.getDate() + 6);
-      
-      reportPeriodStart = lastMonday.toISOString().split('T')[0]!;
-      reportPeriodEnd = lastSunday.toISOString().split('T')[0]!;
+    if (reportType === 'monthly' || reportType === 'weekly') {
+      // Same UTC period math as the scheduler (previous full month / Mon–Sun week)
+      const period = getReportPeriod(reportType, scheduleDate);
+      reportPeriodStart = period.start;
+      reportPeriodEnd = period.end;
     } else {
       // Custom: use last 30 days
       const endDate = new Date(scheduleDate);
@@ -129,20 +117,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // If recurring, update client's default settings
-    if (recurring) {
-      const { error: updateError } = await supabase
-        .from('clients')
-        .update({
-          reporting_frequency: reportType,
-          send_day: scheduleDate.getDate(),
-          next_report_scheduled_at: scheduleDate.toISOString()
-        })
-        .eq('id', clientId);
+    // If recurring, switch on ONLY this report type; the other schedule is
+    // left untouched so weekly and monthly can coexist.
+    if (recurring && (reportType === 'weekly' || reportType === 'monthly')) {
+      const patch = reportType === 'weekly'
+        ? { weekly_report_enabled: true, weekly_send_day: scheduleDate.getUTCDay() || 7 }
+        : { monthly_report_enabled: true, monthly_send_day: scheduleDate.getUTCDate() };
+      const resolved = resolveScheduleUpdate(client, patch);
+      if (resolved && 'update' in resolved) {
+        const { error: updateError } = await supabase
+          .from('clients')
+          .update({ ...resolved.update, next_report_scheduled_at: scheduleDate.toISOString() })
+          .eq('id', clientId);
 
-      if (updateError) {
-        console.error('Error updating client recurring settings:', updateError);
-        // Don't fail the request, just log the error
+        if (updateError) {
+          console.error('Error updating client recurring settings:', updateError);
+          // Don't fail the request, just log the error
+        }
       }
     }
 
