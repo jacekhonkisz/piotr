@@ -24,6 +24,8 @@ import {
 } from './report-adapters';
 import { validateContract, ValidationIssue } from './report-payload-validator';
 import logger from './logger';
+import { bearerHeader } from './shared-secret';
+import { wasCollectedBeforePeriodEnded, isPeriodComplete, coversEveryDay, summaryPeriodEnd } from './summary-freshness';
 
 export type ReportPeriodKind = 'monthly' | 'weekly' | 'custom';
 
@@ -73,6 +75,9 @@ async function tryStoredSummary(req: UnifiedReportRequest, clientName: string): 
     .eq('summary_date', summaryDate)
     .maybeSingle();
   if (!data) return null;
+  if (wasCollectedBeforePeriodEnded((data as any).last_updated, summaryPeriodEnd((data as any).summary_type, String((data as any).summary_date)))) {
+    return null;
+  }
   return adaptCampaignSummary({
     clientId: req.clientId,
     clientName,
@@ -95,6 +100,9 @@ async function tryDailyKpi(req: UnifiedReportRequest, clientName: string): Promi
     ? data.filter((row: any) => !row.platform || row.platform === 'meta')
     : data.filter((row: any) => row.platform === 'google');
   if (!filtered.length) return null;
+  if (isPeriodComplete(req.dateRange.end) && !coversEveryDay(filtered, req.dateRange.start, req.dateRange.end)) {
+    return null;
+  }
   return adaptDailyKpiAggregate({
     clientId: req.clientId,
     clientName,
@@ -115,7 +123,11 @@ async function tryLiveApi(
     : `${baseUrl}/api/fetch-google-ads-live-data`;
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+  // Server-side callers (scheduler, pre-send guard) have no user session; use
+  // the service-role bearer the API accepts, otherwise the "live" step gets a
+  // 401 and the chain silently falls back to the stored row it should verify.
+  const authHeader = sessionToken ? `Bearer ${sessionToken}` : bearerHeader('SUPABASE_SERVICE_ROLE_KEY');
+  if (authHeader) headers.Authorization = authHeader;
 
   const body: Record<string, unknown> = {
     clientId: req.clientId,

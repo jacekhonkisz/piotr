@@ -74,6 +74,9 @@ interface SystemSettings {
 
 const SEND_IN_PROGRESS_MARKER = 'SEND_IN_PROGRESS';
 
+/** Totals compared against the live API before sending; a mismatch blocks the send. */
+const PRESEND_CORE_METRICS = ['total_spend', 'total_impressions', 'total_clicks', 'reservations', 'reservation_value'];
+
 const parsedScheduledSendConcurrency = Number(process.env.EMAIL_SCHEDULER_CONCURRENCY || 3);
 const SCHEDULED_SEND_CONCURRENCY = Number.isFinite(parsedScheduledSendConcurrency)
   ? Math.max(1, Math.min(parsedScheduledSendConcurrency, 5))
@@ -535,7 +538,9 @@ export class EmailScheduler {
     dateRange: ReportPeriod,
     built: Awaited<ReturnType<typeof buildMonthlyReportData>>
   ): Promise<void> {
-    const hardBlock = process.env.EMAIL_PRESEND_HARD_BLOCK === 'true';
+    // Block by default: a report that disagrees with the live API must not go
+    // out. Set EMAIL_PRESEND_HARD_BLOCK=false to fall back to log-only mode.
+    const hardBlock = process.env.EMAIL_PRESEND_HARD_BLOCK !== 'false';
     const platforms: Array<{ platform: 'meta' | 'google'; data?: Record<string, number> }> = [
       { platform: 'meta', data: built.metaAdsData },
       { platform: 'google', data: built.googleAdsData }
@@ -558,9 +563,27 @@ export class EmailScheduler {
           score: result.score,
           reason: result.reason
         });
-        if (hardBlock && result.decision === 'block') {
+        // Block only on disagreeing TOTALS: that is what stale or partial data
+        // breaks (e.g. a week stored mid-week). Derived ratios (CTR, ROAS,
+        // cost per reservation) and contact counts are computed differently by
+        // the live adapter, so they are logged but never block a send.
+        const coreFailures = (result.comparison?.diffs ?? []).filter(
+          (d) => !d.pass && PRESEND_CORE_METRICS.includes(d.metric)
+        );
+        const derivedFailures = (result.comparison?.diffs ?? []).filter(
+          (d) => !d.pass && !PRESEND_CORE_METRICS.includes(d.metric)
+        );
+        if (derivedFailures.length > 0) {
+          logger.warn(`scheduler pre-send guard (${platform}): derived metrics differ from live (not blocking)`, {
+            clientId: client.id,
+            metrics: derivedFailures.map((d) => `${d.metric}: ${d.observed} vs live ${d.baseline}`)
+          });
+        }
+        if (hardBlock && coreFailures.length > 0) {
           throw new Error(
-            `Pre-send guard blocked ${platform} report (score ${result.score}, ${result.reason})`
+            `Pre-send guard blocked ${platform} report: totals differ from live API (${coreFailures
+              .map((d) => `${d.metric} ${d.observed} vs ${d.baseline}`)
+              .join('; ')})`
           );
         }
       } catch (err) {
