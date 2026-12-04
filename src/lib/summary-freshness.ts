@@ -62,3 +62,55 @@ export function summaryPeriodEnd(summaryType: string, summaryDate: string): stri
   }
   return d.toISOString().slice(0, 10);
 }
+
+/**
+ * The campaign_summaries slot a date range may be stored in, or null.
+ *
+ * Only a whole, finished period qualifies: Monday–Sunday for weekly, first to
+ * last day of the month for monthly. Anything else (a month-to-date range, a
+ * year-ago comparison range cut to the same number of days, a custom range)
+ * must never be written as a weekly/monthly summary, because readers treat
+ * those rows as the full period. Example of what this prevents: PDF year-over-
+ * year for 1–23.11.2026 fetched 1–23.11.2025 and stored it as all of November
+ * 2025 (Lambert 18 100 zł instead of 22 424 zł).
+ */
+export function canonicalSummarySlot(
+  start: string,
+  end: string,
+  now: Date = new Date()
+): { summaryType: 'weekly' | 'monthly'; summaryDate: string } | null {
+  const s = start.slice(0, 10);
+  const e = end.slice(0, 10);
+  const startDate = new Date(`${s}T00:00:00Z`);
+  if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(Date.parse(`${e}T00:00:00Z`))) {
+    return null;
+  }
+  if (!isPeriodComplete(e, now)) return null;
+
+  if (startDate.getUTCDay() === 1 && daysInPeriod(s, e) === 7) {
+    return { summaryType: 'weekly', summaryDate: s };
+  }
+  if (startDate.getUTCDate() === 1 && summaryPeriodEnd('monthly', s) === e) {
+    return { summaryType: 'monthly', summaryDate: s };
+  }
+  return null;
+}
+
+/**
+ * True when [start, end] is exactly one Monday–Sunday week, or runs from the
+ * first day of a month to the last day of a month (one or more whole months).
+ * Stored weekly/monthly rows can only answer such ranges; for anything else
+ * (e.g. 1–23.11 for a month-to-date year-over-year) a stored row would return
+ * the whole period instead of the requested days.
+ */
+export function rangeIsWholePeriods(start: string, end: string): boolean {
+  const s = start.slice(0, 10);
+  const e = end.slice(0, 10);
+  const startDate = new Date(`${s}T00:00:00Z`);
+  const endDate = new Date(`${e}T00:00:00Z`);
+  if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) || endDate < startDate) {
+    return false;
+  }
+  if (startDate.getUTCDay() === 1 && daysInPeriod(s, e) === 7) return true;
+  return startDate.getUTCDate() === 1 && summaryPeriodEnd('monthly', e) === e;
+}

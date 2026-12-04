@@ -183,13 +183,16 @@ export default function MetricsConfigPage() {
       };
 
       if (applyToAll) {
+        // Only the metric layout goes to other clients; each client keeps its
+        // own platform visibility (a client without Google must not switch
+        // Google off for everyone).
         const res = await fetch('/api/admin/metrics-config/bulk', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ metaMetrics, googleMetrics }),
         });
         if (!res.ok) throw new Error('Bulk save failed');
       } else if (selectedClientId) {
@@ -222,7 +225,7 @@ export default function MetricsConfigPage() {
     }
   };
 
-  /** Writes the built-in standard template to every client (Meta + Google). Keeps platform visibility toggles. */
+  /** Writes the built-in standard template to every client (Meta + Google). Never touches platform visibility toggles. */
   const saveStandardTemplateToAllClients = async () => {
     setSaving(true);
     setSaveStatus('idle');
@@ -239,8 +242,6 @@ export default function MetricsConfigPage() {
         body: JSON.stringify({
           metaMetrics: standardMeta,
           googleMetrics: standardGoogle,
-          metaEnabled,
-          googleEnabled,
         }),
       });
       if (!res.ok) throw new Error('Bulk standard template failed');
