@@ -11,7 +11,7 @@
  */
 
 import { supabase, supabaseAdmin } from './supabase';
-import { wasCollectedBeforePeriodEnded, isPeriodComplete, coversEveryDay, summaryPeriodEnd } from './summary-freshness';
+import { wasCollectedBeforePeriodEnded, isPeriodComplete, coversEveryDay, summaryPeriodEnd, rangeIsWholePeriods } from './summary-freshness';
 import logger from './logger';
 
 // ✅ GLOBAL deduplication cache for ALL data fetches (Meta & Google)
@@ -1311,6 +1311,13 @@ export class StandardizedDataFetcher {
   ): Promise<Partial<StandardizedDataResult>> {
     
     console.log(`📊 Loading from campaign_summaries for ${clientId} (${dateRange.start} to ${dateRange.end}) - Platform: ${platform}`);
+
+    // Stored rows hold whole weeks/months; for a partial range (e.g. 1–5.12
+    // year-over-year) they would return the whole period.
+    if (!rangeIsWholePeriods(dateRange.start, dateRange.end)) {
+      console.log('⏭️ Range is not whole weeks/months — skipping campaign_summaries', dateRange);
+      return { success: false };
+    }
     
     // ✅ CRITICAL FIX: Use admin client to bypass RLS policies
     // Server-side queries need supabaseAdmin to access all client data
