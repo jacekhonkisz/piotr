@@ -16,6 +16,7 @@ import {
 import { getCurrentWeekInfo } from '../../../lib/week-utils';
 import { StandardizedDataFetcher } from '../../../lib/standardized-data-fetcher';
 import { getMondayOfWeek, formatDateISO, validateIsMonday } from '../../../lib/week-helpers';
+import { coversEveryDay } from '../../../lib/summary-freshness';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -331,7 +332,9 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
         .lte('date', adjustedEndDate) // Use capped date for current month
         .order('date', { ascending: true });
         
-      if (dailyRecords && dailyRecords.length > 0) {
+      const platformDailyRecords = (dailyRecords || []).filter((r: any) => (r.platform || 'meta') === platform);
+      if (platformDailyRecords.length > 0 && coversEveryDay(platformDailyRecords, startDate, adjustedEndDate)) {
+      const dailyRecords = platformDailyRecords;
       console.log(`✅ Found ${dailyRecords.length} daily records, aggregating for monthly total`);
       
       // Aggregate daily records into monthly summary format
@@ -419,8 +422,13 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       .gte('date', startDate)
       .lte('date', adjustedEndDate);
     
-    if (!kpiError && dailyKpiData && dailyKpiData.length > 0) {
-      console.log(`✅ Found ${dailyKpiData.length} daily KPI records, using as PRIORITY 1 (matching smart cache)`);
+    // Daily rows are only a valid source when they cover every day of the
+    // period for this platform. Lambert XI.2026 had daily rows for 23–30.11
+    // only, and the panel showed 21 reservations instead of the month's 60.
+    const platformDaily = (dailyKpiData || []).filter((r: any) => (r.platform || 'meta') === platform);
+    if (!kpiError && platformDaily.length > 0 && coversEveryDay(platformDaily, startDate, adjustedEndDate)) {
+      const dailyKpiData = platformDaily;
+      console.log(`✅ Found ${dailyKpiData.length} daily KPI records covering the period, using as PRIORITY 1`);
       
       const dailyReservationValue = dailyKpiData.reduce((sum: number, r: any) => sum + (r.reservation_value || 0), 0);
       // Aggregate conversion metrics from daily_kpi_data
@@ -448,8 +456,8 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       
       console.log(`✅ Using daily_kpi_data conversion metrics (PRIORITY 1, matching smart cache):`, conversionMetrics);
     } else {
-      // No daily_kpi_data, move to priority 2
-      throw new Error('No daily_kpi_data, trying priority 2');
+      // No complete daily_kpi_data for this platform, move to priority 2
+      throw new Error('No complete daily_kpi_data, trying priority 2');
     }
   } catch (fallbackError) {
     // 🥈 PRIORITY 2: Calculate from campaign_data (same priority as smart cache fallback)

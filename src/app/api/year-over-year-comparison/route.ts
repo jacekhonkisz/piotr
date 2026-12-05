@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getISOWeekStartDate } from '../../../lib/date-range-utils';
 import { getISOWeekNumber, getMondayOfWeek, formatDateISO } from '../../../lib/week-helpers';
+import { rangeIsWholePeriods } from '../../../lib/summary-freshness';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -123,6 +124,70 @@ async function fetchSummaryData(
   });
 
   return metrics;
+}
+
+/**
+ * Metrics for an arbitrary (partial) date range via the standardized fetchers,
+ * mapped to the same shape as extractSummaryMetrics.
+ */
+async function fetchPartialRangeMetrics(
+  clientId: string,
+  dbPlatform: string,
+  range: { start: string; end: string },
+  sessionToken: string,
+  requestId: string
+) {
+  try {
+    let stats: any;
+    let conv: any;
+    if (dbPlatform === 'google') {
+      const { GoogleAdsStandardizedDataFetcher } = await import('../../../lib/google-ads-standardized-data-fetcher');
+      const r = await GoogleAdsStandardizedDataFetcher.fetchData({
+        clientId,
+        dateRange: range,
+        reason: 'yoy-previous-partial',
+        sessionToken
+      });
+      if (!r.success || !r.data) return null;
+      stats = r.data.stats;
+      conv = r.data.conversionMetrics || {};
+    } else {
+      const { StandardizedDataFetcher } = await import('../../../lib/standardized-data-fetcher');
+      const r = await StandardizedDataFetcher.fetchData({
+        clientId,
+        dateRange: range,
+        platform: 'meta',
+        reason: 'yoy-previous-partial',
+        sessionToken
+      });
+      if (!r.success || !r.data) return null;
+      stats = r.data.stats;
+      conv = r.data.conversionMetrics || {};
+    }
+    const spend = stats?.totalSpend || 0;
+    const reservations = conv.reservations || 0;
+    const reservationValue = conv.reservation_value || 0;
+    const totalConversionValue = conv.total_conversion_value || conv.conversion_value || reservationValue;
+    console.log(`✅ [${requestId}] Previous year partial range ${range.start}..${range.end} from fetchers`, { spend });
+    return {
+      spend,
+      impressions: stats?.totalImpressions || 0,
+      clicks: stats?.totalClicks || 0,
+      booking_step_1: conv.booking_step_1 || 0,
+      booking_step_2: conv.booking_step_2 || 0,
+      booking_step_3: conv.booking_step_3 || 0,
+      reservations,
+      reservation_value: reservationValue,
+      email_contacts: conv.email_contacts || 0,
+      click_to_call: conv.click_to_call || 0,
+      total_conversion_value: totalConversionValue,
+      roas: spend > 0 ? totalConversionValue / spend : 0,
+      cost_per_reservation: reservations > 0 ? spend / reservations : 0,
+    };
+  } catch (err) {
+    console.error(`❌ [${requestId}] Previous year partial fetch failed`, err);
+    return null;
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -357,16 +422,43 @@ export async function POST(request: NextRequest) {
       funnel: `${currentData?.totalBookingStep1 || 0}→${currentData?.totalBookingStep2 || 0}→${currentData?.totalBookingStep3 || 0}→${currentData?.totalReservations || 0}`,
     });
 
-    // ===== FETCH PREVIOUS YEAR DATA (always from campaign_summaries) =====
-    const previousMetrics = await fetchSummaryData(
-      clientId,
-      dbPlatform,
-      summaryType,
-      prevDateRange.start,
-      prevDateRange.end,
-      requestId,
-      'Previous year'
-    );
+    // ===== FETCH PREVIOUS YEAR DATA =====
+    // A running period must be compared with the same days a year earlier
+    // (e.g. 1–5.12.2026 vs 1–5.12.2025). Stored rows hold whole weeks/months,
+    // so a partial range goes through the standardized fetchers instead;
+    // comparing month-to-date with all of last December showed −88%.
+    if (isViewingCurrentPeriod) {
+      const todayStr = formatUTCDate(new Date());
+      const effectiveEnd = dateRange.end < todayStr ? dateRange.end : todayStr;
+      const elapsedDays = Math.max(
+        0,
+        Math.round((parseUTCDate(effectiveEnd).getTime() - currentStart.getTime()) / 86_400_000)
+      );
+      const prevEnd = parseUTCDate(prevDateRange.start);
+      prevEnd.setUTCDate(prevEnd.getUTCDate() + elapsedDays);
+      const cappedEnd = formatUTCDate(prevEnd);
+      if (cappedEnd < prevDateRange.end) {
+        prevDateRange = { start: prevDateRange.start, end: cappedEnd };
+      }
+    }
+
+    const previousMetrics = rangeIsWholePeriods(prevDateRange.start, prevDateRange.end)
+      ? await fetchSummaryData(
+          clientId,
+          dbPlatform,
+          summaryType,
+          prevDateRange.start,
+          prevDateRange.end,
+          requestId,
+          'Previous year'
+        )
+      : await fetchPartialRangeMetrics(
+          clientId,
+          dbPlatform,
+          prevDateRange,
+          authHeader.replace(/^Bearer\s+/i, ''),
+          requestId
+        );
 
     const previousData = previousMetrics || {
       spend: 0,
