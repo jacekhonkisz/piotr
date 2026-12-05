@@ -20,12 +20,18 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
+import { getScheduleEntries, getNextSendDates, getReportPeriod } from '../../../lib/report-schedule';
+
 interface Client {
   id: string;
   name: string;
   email: string;
   reporting_frequency: 'monthly' | 'weekly' | 'on_demand';
   send_day: number;
+  weekly_report_enabled?: boolean | null;
+  weekly_send_day?: number | null;
+  monthly_report_enabled?: boolean | null;
+  monthly_send_day?: number | null;
   last_report_sent_at: string | null;
   next_report_scheduled_at: string | null;
   email_send_count: number;
@@ -74,17 +80,7 @@ export default function EmailSchedulePage() {
       // Load clients
       const { data: clientsData, error: clientsError } = await supabase
         .from('clients')
-        .select(`
-          id,
-          name,
-          email,
-          reporting_frequency,
-          send_day,
-          last_report_sent_at,
-          next_report_scheduled_at,
-          email_send_count,
-          api_status
-        `)
+        .select('*')
         .eq('admin_id', user?.id)
         .order('name');
 
@@ -155,35 +151,16 @@ export default function EmailSchedulePage() {
     }
   };
 
+  // `client` here is a schedule row: reporting_frequency/send_day describe ONE
+  // of the client's schedules (weekly or monthly), see scheduleRows below.
   const getNextScheduledDateObject = (client: Client): Date | null => {
     if (client.reporting_frequency === 'on_demand') {
       return null;
     }
-
-    if (client.next_report_scheduled_at) {
-      return new Date(client.next_report_scheduled_at);
-    }
-
-    const today = new Date();
-    const currentDay = today.getDate();
-    const currentWeekday = today.getDay();
-
-    if (client.reporting_frequency === 'monthly') {
-      if (currentDay >= client.send_day) {
-        return new Date(today.getFullYear(), today.getMonth() + 1, client.send_day);
-      }
-      return new Date(today.getFullYear(), today.getMonth(), client.send_day);
-    }
-
-    if (client.reporting_frequency === 'weekly') {
-      const weekday = currentWeekday === 0 ? 7 : currentWeekday;
-      const daysUntilNext = client.send_day - weekday;
-      const nextDate = new Date(today);
-      nextDate.setDate(today.getDate() + (daysUntilNext <= 0 ? daysUntilNext + 7 : daysUntilNext));
-      return nextDate;
-    }
-
-    return null;
+    return getNextSendDates(
+      { frequency: client.reporting_frequency, sendDay: client.send_day },
+      1
+    )[0] ?? null;
   };
 
   const formatScheduleDate = (date: Date): string =>
@@ -208,30 +185,14 @@ export default function EmailSchedulePage() {
     const today = new Date();
 
     if (client.reporting_frequency === 'monthly') {
-      if (today.getDate() < client.send_day) return null;
-
-      const previousMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-      return {
-        start: toLocalDateKey(previousMonth),
-        end: toLocalDateKey(lastDayOfMonth),
-      };
+      if (today.getUTCDate() < client.send_day) return null;
+      return getReportPeriod('monthly', today);
     }
 
     if (client.reporting_frequency === 'weekly') {
-      const weekday = today.getDay() === 0 ? 7 : today.getDay();
+      const weekday = today.getUTCDay() === 0 ? 7 : today.getUTCDay();
       if (weekday < client.send_day) return null;
-
-      const daysBackToMonday = today.getDay() === 0 ? 6 : today.getDay() - 1;
-      const lastMonday = new Date(today);
-      lastMonday.setDate(today.getDate() - daysBackToMonday - 7);
-      const lastSunday = new Date(lastMonday);
-      lastSunday.setDate(lastMonday.getDate() + 6);
-
-      return {
-        start: toLocalDateKey(lastMonday),
-        end: toLocalDateKey(lastSunday),
-      };
+      return getReportPeriod('weekly', today);
     }
 
     return null;
@@ -295,6 +256,17 @@ export default function EmailSchedulePage() {
     return !sentForPeriod;
   };
 
+  // One row per schedule: a client with weekly AND monthly reports appears twice.
+  const scheduleRows: Client[] = clients.flatMap((client): Client[] => {
+    const entries = getScheduleEntries(client);
+    if (entries.length === 0) return [{ ...client, reporting_frequency: 'on_demand' }];
+    return entries.map((entry) => ({
+      ...client,
+      reporting_frequency: entry.frequency,
+      send_day: entry.sendDay
+    }));
+  });
+
   if (authLoading || loading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -351,7 +323,7 @@ export default function EmailSchedulePage() {
               <div className="ml-4">
                 <p className="text-sm font-medium text-gray-600">Monthly Reports</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {clients.filter(c => c.reporting_frequency === 'monthly').length}
+                  {scheduleRows.filter(c => c.reporting_frequency === 'monthly').length}
                 </p>
               </div>
             </div>
@@ -363,7 +335,7 @@ export default function EmailSchedulePage() {
               <div className="ml-4">
                 <p className="text-sm font-medium text-gray-600">Weekly Reports</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {clients.filter(c => c.reporting_frequency === 'weekly').length}
+                  {scheduleRows.filter(c => c.reporting_frequency === 'weekly').length}
                 </p>
               </div>
             </div>
@@ -375,7 +347,7 @@ export default function EmailSchedulePage() {
               <div className="ml-4">
                 <p className="text-sm font-medium text-gray-600">Overdue</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {clients.filter(isOverdue).length}
+                  {scheduleRows.filter(isOverdue).length}
                 </p>
               </div>
             </div>
@@ -425,8 +397,8 @@ export default function EmailSchedulePage() {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {clients.map((client) => (
-                  <tr key={client.id} className="hover:bg-gray-50">
+                {scheduleRows.map((client) => (
+                  <tr key={`${client.id}-${client.reporting_frequency}`} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div>
                         <div className="text-sm font-medium text-gray-900">{client.name}</div>

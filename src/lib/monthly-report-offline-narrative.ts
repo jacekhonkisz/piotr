@@ -8,6 +8,8 @@ export type MonthlyOfflineNarrativeParams = {
   totalValue: number;
   monthName: string;
   year: number;
+  /** Overrides "{monthName} {year}" (used by weekly reports). */
+  periodLabel?: string;
   /** Meta Ads online reservation value (PLN) — required for Belmonte copy */
   metaReservationValue: number;
 };
@@ -47,8 +49,8 @@ export function getMonthlyOfflineNarrative(
       `${fmtDec(p.finalCostPercentage)}% (wydatki na Meta Ads względem sumy: online Meta + szacunek offline).`;
     return {
       highlightParagraphsText: [p1, p2],
-      totalClosingLine: `Zatem suma wartości rezerwacji za ${p.monthName} ${p.year} (wartość online z Meta + szacunek offline) wynosi około: ${fmtPlnWhole(p.totalValue)}.`,
-      totalBoxLabel: `Suma wartości rezerwacji za ${p.monthName} ${p.year} (wartość online z Meta + szacunek offline):`
+      totalClosingLine: `Zatem suma wartości rezerwacji za ${p.periodLabel ?? `${p.monthName} ${p.year}`} (wartość online z Meta + szacunek offline) wynosi około: ${fmtPlnWhole(p.totalValue)}.`,
+      totalBoxLabel: `Suma wartości rezerwacji za ${p.periodLabel ?? `${p.monthName} ${p.year}`} (wartość online z Meta + szacunek offline):`
     };
   }
 
@@ -59,7 +61,7 @@ export function getMonthlyOfflineNarrative(
   const p2 = `Dodając te potencjalne rezerwacje do rezerwacji online, to koszt pozyskania rezerwacji spada do poziomu ok. ${fmtDec(p.finalCostPercentage)}%.`;
   return {
     highlightParagraphsText: [p1, p2],
-    totalClosingLine: `Zatem suma wartości rezerwacji za ${p.monthName} ${p.year} (online + offline) wynosi około: ${fmtPlnWhole(p.totalValue)}.`,
-    totalBoxLabel: `Suma wartości rezerwacji za ${p.monthName} ${p.year} (online + offline):`
+    totalClosingLine: `Zatem suma wartości rezerwacji za ${p.periodLabel ?? `${p.monthName} ${p.year}`} (online + offline) wynosi około: ${fmtPlnWhole(p.totalValue)}.`,
+    totalBoxLabel: `Suma wartości rezerwacji za ${p.periodLabel ?? `${p.monthName} ${p.year}`} (online + offline):`
   };
 }

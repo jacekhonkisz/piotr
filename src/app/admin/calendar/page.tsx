@@ -25,7 +25,7 @@ import { useAuth } from '../../../components/AuthProvider';
 import { supabase } from '../../../lib/supabase';
 import { AdminLoading } from '../../../components/LoadingSpinner';
 import CalendarEmailPreviewModal from '../../../components/CalendarEmailPreviewModal';
-import { getMonthBoundaries, getWeekBoundaries } from '../../../lib/date-range-utils';
+import { getScheduleEntries, getNextSendDates, getReportPeriod } from '../../../lib/report-schedule';
 import { INTERNAL_TEST_RECIPIENT_PRESETS, isValidEmailAddress } from '../../../lib/email-recipients';
 
 // Types
@@ -35,6 +35,10 @@ interface Client {
   email: string;
   reporting_frequency: 'monthly' | 'weekly' | 'on_demand';
   send_day: number | null;
+  weekly_report_enabled?: boolean | null;
+  weekly_send_day?: number | null;
+  monthly_report_enabled?: boolean | null;
+  monthly_send_day?: number | null;
   api_status: string;
 }
 
@@ -410,7 +414,7 @@ export default function AdminCalendarPage() {
       // Get client configurations to generate potential future schedules
       const { data: clientsData, error: clientsError } = await supabase
         .from('clients')
-        .select('id, name, email, reporting_frequency, send_day, api_status')
+        .select('*')
         .eq('api_status', 'valid')
         .neq('reporting_frequency', 'on_demand')
         .order('name');
@@ -441,103 +445,29 @@ export default function AdminCalendarPage() {
       const potentialReports: ScheduledReport[] = [];
       const today = new Date();
       
+      // Weekly and monthly schedules are independent: a client can have both.
+      // Dates and periods come from the same helpers the scheduler uses.
       clientsData?.forEach(client => {
-        if (client.reporting_frequency === 'on_demand') return;
-        
-        // Generate schedules for the next 3 months
-        for (let monthOffset = 0; monthOffset < 3; monthOffset++) {
-          const targetMonth = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1);
-          
-          if (client.reporting_frequency === 'monthly') {
-            // Monthly reports - send on the specified day of month
-            const sendDay = client.send_day || 5;
-            const sendDate = new Date(targetMonth.getFullYear(), targetMonth.getMonth(), sendDay);
-            
-            // Fix timezone issue: ensure we get the correct date string
-            const year = targetMonth.getFullYear();
-            const month = targetMonth.getMonth();
-            const sendDateString = `${year}-${String(month + 1).padStart(2, '0')}-${String(sendDay).padStart(2, '0')}`;
-            
-            // Only include future dates
-            if (sendDate > today) {
-              // For calendar view, monthly reports cover the PREVIOUS month before send date
-              // Calculate the previous month from the send date
-              const reportMonth = new Date(sendDate.getFullYear(), sendDate.getMonth() - 1, 1);
-              const year = reportMonth.getFullYear();
-              const month = reportMonth.getMonth() + 1; // getMonth() is 0-based, so add 1
-              
-              // Always use full month boundaries for calendar view
-              const dateRange = getMonthBoundaries(year, month);
-              
-              const reportPeriodStart = new Date(dateRange.start);
-              const reportPeriodEnd = new Date(dateRange.end);
-              
-              potentialReports.push({
-                id: `potential_${client.id}_${targetMonth.getTime()}`,
-                client_id: client.id,
-                client_name: client.name,
-                client_email: client.email,
-                scheduled_date: sendDateString,
-                report_type: 'monthly',
-                frequency: 'monthly',
-                status: 'pending',
-                created_at: new Date().toISOString(),
-                isActual: false,
-                reportPeriodStart: reportPeriodStart.toISOString().split('T')[0]!,
-                reportPeriodEnd: reportPeriodEnd.toISOString().split('T')[0]!
-              });
-            }
-          } else if (client.reporting_frequency === 'weekly') {
-            // Weekly reports - send on the specified day of week
-            const weekStart = new Date(targetMonth);
-            weekStart.setDate(1);
-            
-            // Find the first occurrence of the specified weekday in this month
-            const targetWeekday = client.send_day || 1; // Monday = 1
-            const currentWeekday = weekStart.getDay();
-            const daysToAdd = (targetWeekday - currentWeekday + 7) % 7;
-            const firstSendDate = new Date(weekStart);
-            firstSendDate.setDate(weekStart.getDate() + daysToAdd);
-            
-            // Generate weekly schedules for this month
-            for (let week = 0; week < 4; week++) {
-              const sendDate = new Date(firstSendDate);
-              sendDate.setDate(firstSendDate.getDate() + (week * 7));
-              
-              // Only include future dates
-              if (sendDate > today) {
-                // For weekly reports, cover the PREVIOUS week before send date
-                // Calculate the previous week from the send date
-                const reportWeekStart = new Date(sendDate);
-                reportWeekStart.setDate(sendDate.getDate() - 7); // Go back 7 days
-                
-                // Find the Monday of that week (ISO week starts on Monday)
-                const dayOfWeek = reportWeekStart.getDay();
-                const daysFromMonday = (dayOfWeek + 6) % 7; // Convert Sunday=0 to Monday=0 reference
-                reportWeekStart.setDate(reportWeekStart.getDate() - daysFromMonday);
-                
-                const dateRange = getWeekBoundaries(reportWeekStart);
-                const reportPeriodStart = new Date(dateRange.start);
-                const reportPeriodEnd = new Date(dateRange.end);
-                
-                potentialReports.push({
-                  id: `potential_${client.id}_${sendDate.getTime()}`,
-                  client_id: client.id,
-                  client_name: client.name,
-                  client_email: client.email,
-                  scheduled_date: sendDate.toISOString().split('T')[0]!,
-                  report_type: 'weekly',
-                  frequency: 'weekly',
-                  status: 'pending',
-                  created_at: new Date().toISOString(),
-                  isActual: false,
-                  reportPeriodStart: reportPeriodStart.toISOString().split('T')[0]!,
-                  reportPeriodEnd: reportPeriodEnd.toISOString().split('T')[0]!
-                });
-              }
-            }
-          }
-        }
+        getScheduleEntries(client).forEach(entry => {
+          const upcoming = getNextSendDates(entry, entry.frequency === 'weekly' ? 14 : 3, today);
+          upcoming.forEach(sendDate => {
+            const period = getReportPeriod(entry.frequency, sendDate);
+            potentialReports.push({
+              id: `potential_${client.id}_${entry.frequency}_${sendDate.getTime()}`,
+              client_id: client.id,
+              client_name: client.name,
+              client_email: client.email,
+              scheduled_date: sendDate.toISOString().split('T')[0]!,
+              report_type: entry.frequency,
+              frequency: entry.frequency,
+              status: 'pending',
+              created_at: new Date().toISOString(),
+              isActual: false,
+              reportPeriodStart: period.start,
+              reportPeriodEnd: period.end
+            });
+          });
+        });
       });
 
       // Combine actual and potential reports
@@ -558,7 +488,7 @@ export default function AdminCalendarPage() {
     try {
       const { data, error } = await supabase
         .from('clients')
-        .select('id, name, email, reporting_frequency, send_day, api_status')
+        .select('*')
         .eq('api_status', 'valid')
         .order('name');
 

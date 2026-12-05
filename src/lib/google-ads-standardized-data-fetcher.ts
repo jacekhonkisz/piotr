@@ -18,6 +18,7 @@
  */
 
 import { supabase, supabaseAdmin } from './supabase';
+import { wasCollectedBeforePeriodEnded, summaryPeriodEnd, rangeIsWholePeriods } from './summary-freshness';
 import logger from './logger';
 import { googleEmailContactsFromRow, googlePhoneContactsFromRow } from './google-ads-contact-metrics';
 import { bearerHeader } from './shared-secret';
@@ -514,7 +515,14 @@ export class GoogleAdsStandardizedDataFetcher {
     clientId: string,
     dateRange: { start: string; end: string }
   ): Promise<Partial<GoogleAdsStandardizedDataResult>> {
-    
+    // Stored rows hold whole weeks/months. For a partial range they would
+    // return the whole period (e.g. all of November for 1–23.11), so let the
+    // caller fall through to the live API instead.
+    if (!rangeIsWholePeriods(dateRange.start, dateRange.end)) {
+      console.log('⏭️ Range is not whole weeks/months — skipping Google campaign_summaries', dateRange);
+      return { success: false };
+    }
+
     // ✅ FIX: Detect if this is a weekly request (7 days or less)
     const startDate = new Date(dateRange.start);
     const endDate = new Date(dateRange.end);
@@ -608,6 +616,25 @@ export class GoogleAdsStandardizedDataFetcher {
       }
     }
       
+    // Ignore rows written before their period ended (partial week/month).
+    if (
+      !error &&
+      summaries &&
+      summaries.some((row: any) =>
+        row?.summary_date &&
+        wasCollectedBeforePeriodEnded(
+          row.last_updated,
+          summaryPeriodEnd(row.summary_type || 'monthly', String(row.summary_date))
+        )
+      )
+    ) {
+      console.warn('⚠️ Google campaign_summaries row(s) collected before period end — ignoring as partial', {
+        clientId,
+        dateRange
+      });
+      return { success: false };
+    }
+
     if (error || !summaries || summaries.length === 0) {
       console.log('⚠️ No Google Ads database summaries available from any table');
       return { success: false };

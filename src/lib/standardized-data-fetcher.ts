@@ -11,6 +11,7 @@
  */
 
 import { supabase, supabaseAdmin } from './supabase';
+import { wasCollectedBeforePeriodEnded, isPeriodComplete, coversEveryDay, summaryPeriodEnd } from './summary-freshness';
 import logger from './logger';
 
 // ✅ GLOBAL deduplication cache for ALL data fetches (Meta & Google)
@@ -583,6 +584,12 @@ export class StandardizedDataFetcher {
       
     if (error || !dailyRecords || dailyRecords.length === 0) {
       console.log(`⚠️ No daily_kpi_data available for ${platform} (${dataSource})`);
+      return { success: false };
+    }
+
+    // For a finished period, a sum over missing days is silently too low.
+    if (isPeriodComplete(dateRange.end) && !coversEveryDay(dailyRecords as any[], dateRange.start, dateRange.end)) {
+      console.warn(`⚠️ daily_kpi_data covers only ${new Set(dailyRecords.map((r: any) => r.date)).size} day(s) of ${dateRange.start}..${dateRange.end} — not using a partial sum`);
       return { success: false };
     }
     
@@ -1446,6 +1453,27 @@ export class StandardizedDataFetcher {
       }
     }
       
+    // A row written before its period ended holds only part of it (e.g. a week
+    // stored mid-week). Never serve it as the full period; let the caller fall
+    // through to a complete source.
+    if (
+      !error &&
+      storedSummary &&
+      wasCollectedBeforePeriodEnded(
+        (storedSummary as any).last_updated,
+        summaryPeriodEnd(summaryType, String(storedSummary.summary_date))
+      )
+    ) {
+      console.warn('⚠️ campaign_summaries row was collected before its period ended — ignoring as partial', {
+        clientId,
+        platform,
+        summaryType,
+        summaryDate: storedSummary.summary_date,
+        lastUpdated: (storedSummary as any).last_updated
+      });
+      return { success: false };
+    }
+
     if (error || !storedSummary) {
       console.log('⚠️ No campaign_summaries data available', {
         error: error?.message,

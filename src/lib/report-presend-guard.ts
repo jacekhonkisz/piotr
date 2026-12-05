@@ -74,6 +74,24 @@ export async function evaluatePreSend(
     };
   }
 
+  // Comparing against a stored row proves nothing: it is usually the very row
+  // the candidate was built from. Only a live API baseline can catch stale or
+  // partial data.
+  if (baseline.payload.source !== 'live_api') {
+    logger.warn('Pre-send guard: baseline is not live API, cannot verify', {
+      clientId: candidate.client_id,
+      platform: candidate.platform,
+      baselineSource: baseline.payload.source
+    });
+    return {
+      decision: 'allow',
+      score: 0,
+      comparison: null,
+      baselineSource: baseline.payload.source,
+      reason: 'baseline_not_live'
+    };
+  }
+
   const comparison = compareToBaseline(baseline.payload, candidate, thresholds);
   const score = comparison.score;
 

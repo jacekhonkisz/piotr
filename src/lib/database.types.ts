@@ -403,6 +403,10 @@ export type Database = {
           notes: string | null
           reporting_frequency: Database["public"]["Enums"]["reporting_frequency"]
           send_day: number | null
+          weekly_report_enabled: boolean
+          weekly_send_day: number
+          monthly_report_enabled: boolean
+          monthly_send_day: number
           system_user_token: string | null
           token_expires_at: string | null
           token_health_status: string | null
@@ -437,6 +441,10 @@ export type Database = {
           notes?: string | null
           reporting_frequency?: Database["public"]["Enums"]["reporting_frequency"]
           send_day?: number | null
+          weekly_report_enabled?: boolean
+          weekly_send_day?: number
+          monthly_report_enabled?: boolean
+          monthly_send_day?: number
           system_user_token?: string | null
           token_expires_at?: string | null
           token_health_status?: string | null
@@ -471,6 +479,10 @@ export type Database = {
           notes?: string | null
           reporting_frequency?: Database["public"]["Enums"]["reporting_frequency"]
           send_day?: number | null
+          weekly_report_enabled?: boolean
+          weekly_send_day?: number
+          monthly_report_enabled?: boolean
+          monthly_send_day?: number
           system_user_token?: string | null
           token_expires_at?: string | null
           token_health_status?: string | null

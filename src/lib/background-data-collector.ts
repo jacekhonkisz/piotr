@@ -5,6 +5,7 @@ import { GoogleAdsAPIService } from './google-ads-api';
 import { StandardizedDataFetcher } from './standardized-data-fetcher';
 import { getMonthBoundaries } from './date-range-utils';
 import { getMondayOfWeek, getSundayOfWeek, formatDateISO, validateIsMonday, getLastNWeeks } from './week-helpers';
+import { isPeriodComplete } from './summary-freshness';
 import { enhanceCampaignsWithConversions } from './meta-actions-parser';
 import logger from './logger';
 import { fetchAndStoreGoogleAdsTables } from './google-ads-tables-storage';
@@ -559,7 +560,14 @@ export class BackgroundDataCollector {
       
       // Check if this is current week or completed week
       const isCurrent = i === 0 && includeCurrentWeek;
-      const isComplete = weekSunday < currentDate;
+      // Only finished weeks are written to campaign_summaries. A running week
+      // is served from the weekly smart cache and archived once it ends;
+      // storing it here froze a partial week as final (Belmonte 23–29.11.2026).
+      const isComplete = isPeriodComplete(formatDateISO(weekSunday), currentDate);
+      if (!isComplete) {
+        logger.info(`⏭️ Skipping week ${formatDateISO(weekMonday)} – not finished yet`);
+        continue;
+      }
       
       weeksToCollect.push({
         startDate: formatDateISO(weekMonday),
@@ -800,7 +808,14 @@ export class BackgroundDataCollector {
       }
 
       const isCurrent = i === 0 && includeCurrentWeek;
-      const isComplete = weekSunday < currentDate;
+      // Only finished weeks are written to campaign_summaries. A running week
+      // is served from the weekly smart cache and archived once it ends;
+      // storing it here froze a partial week as final (Belmonte 23–29.11.2026).
+      const isComplete = isPeriodComplete(formatDateISO(weekSunday), currentDate);
+      if (!isComplete) {
+        logger.info(`⏭️ Skipping week ${formatDateISO(weekMonday)} – not finished yet`);
+        continue;
+      }
 
       weeksToCollect.push({
         startDate: formatDateISO(weekMonday),

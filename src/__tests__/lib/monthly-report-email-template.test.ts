@@ -107,3 +107,30 @@ describe('monthly report email template', () => {
     expect(html).not.toContain('/reports/monthly/');
   });
 });
+
+describe('weekly variant of the report template', () => {
+  const renderWeekly = () =>
+    (new FlexibleEmailService() as any).generateClientMonthlyReportTemplate(
+      'Hotel Belmonte',
+      'listopad',
+      2026,
+      reportData,
+      { kind: 'weekly', label: '23.11 – 29.11.2026' }
+    ) as { subject: string; html: string; text: string };
+
+  it('uses weekly subject, heading and wording', () => {
+    const { subject, html, text } = renderWeekly();
+    expect(subject).toBe('Podsumowanie tygodnia - 23.11 – 29.11.2026 | Hotel Belmonte');
+    expect(html).toContain('Raport za tydzień 23.11 – 29.11.2026');
+    expect(html).toContain('Poprzedni tydzień przyniósł');
+    expect(html).not.toContain('Poprzedni miesiąc');
+    expect(text).toContain('poprzedniego tygodnia');
+    expect(text).not.toContain('poprzedniego miesiąca');
+  });
+
+  it('leaves the monthly output unchanged', () => {
+    const { subject, html } = render();
+    expect(subject).toBe('Podsumowanie miesiąca - lipiec 2026 | Nickel Resort Grzybowo');
+    expect(html).toContain('Poprzedni miesiąc przyniósł');
+  });
+});

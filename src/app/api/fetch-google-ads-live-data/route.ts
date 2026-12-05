@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { GoogleAdsAPIService } from '../../../lib/google-ads-api';
 import { authenticateRequest, canAccessClient, createErrorResponse } from '../../../lib/auth-middleware';
 import logger from '../../../lib/logger';
+import { canonicalSummarySlot, rangeIsWholePeriods } from '../../../lib/summary-freshness';
 import { performanceMonitor } from '../../../lib/performance';
 import { 
   analyzeDateRange, 
@@ -661,7 +662,9 @@ export async function POST(request: NextRequest) {
       forceFresh
     });
     
-    if (shouldUseDatabase && !forceFresh) {
+    // Stored rows hold whole weeks/months; a partial range (e.g. year-ago
+    // month-to-date) must be fetched live, not answered with the whole period.
+    if (shouldUseDatabase && !forceFresh && rangeIsWholePeriods(startDate, endDate)) {
       console.log('📊 HISTORICAL PERIOD DETECTED - CHECKING DATABASE FIRST');
       logger.info('📊 HISTORICAL PERIOD DETECTED - CHECKING DATABASE FIRST');
       
@@ -1299,45 +1302,24 @@ export async function POST(request: NextRequest) {
     // ✅ NEW: Update database immediately if this is a refresh request
     // This ensures hard refresh shows correct data instead of waiting for cron job
     // Works for all users in production mode - dynamically handles any client and date range
-    if (forceFresh || bypassAllCache || reason?.includes('refresh')) {
+    // Store only a whole, finished week (Mon–Sun) or month. Partial ranges
+    // (month-to-date, year-ago comparison ranges, custom ranges) used to be
+    // saved as full periods and then served as such.
+    const wantsSummaryStore = forceFresh || bypassAllCache || reason?.includes('refresh');
+    const slot = wantsSummaryStore ? canonicalSummarySlot(startDate, endDate) : null;
+    if (wantsSummaryStore && !slot) {
+      logger.info('⏭️ Not storing Google summary: range is not a complete week or month', {
+        clientId: client.id,
+        startDate,
+        endDate
+      });
+    }
+    if (slot) {
       console.log('💾 REFRESH REQUEST: Updating database with fresh data for client:', client.id);
       
       try {
-        // ✅ DYNAMIC: Determine if this is monthly or weekly based on date range
-        // Works for any date range - automatically detects type
-        const daysDiff = Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1;
-        const summaryType = daysDiff <= 7 ? 'weekly' : 'monthly';
-        
-        // ✅ DYNAMIC: Calculate summary_date based on date range type
-        // For monthly: use first day of month (e.g., 2026-01-01)
-        // For weekly: use Monday of the week (ISO 8601 standard)
-        let summaryDate: string;
-        try {
-          if (summaryType === 'monthly') {
-            // Extract year and month from start date (handles any month/year)
-            const startDateObj = new Date(startDate + 'T00:00:00.000Z'); // Use UTC to avoid timezone issues
-            if (isNaN(startDateObj.getTime())) {
-              throw new Error(`Invalid start date: ${startDate}`);
-            }
-            const year = startDateObj.getFullYear();
-            const month = String(startDateObj.getMonth() + 1).padStart(2, '0');
-            summaryDate = `${year}-${month}-01`;
-          } else {
-            // For weekly, use Monday of the week (same logic as BackgroundDataCollector)
-            const { getMondayOfWeek, formatDateISO } = await import('../../../lib/week-helpers');
-            const startDateObj = new Date(startDate + 'T00:00:00.000Z');
-            if (isNaN(startDateObj.getTime())) {
-              throw new Error(`Invalid start date: ${startDate}`);
-            }
-            const weekMonday = getMondayOfWeek(startDateObj);
-            summaryDate = formatDateISO(weekMonday);
-          }
-        } catch (dateError: any) {
-          console.error('❌ Error calculating summary_date:', dateError);
-          logger.error('❌ Error calculating summary_date:', dateError);
-          throw dateError; // Re-throw to be caught by outer catch
-        }
-        
+        const { summaryType, summaryDate } = slot;
+
         // ✅ DYNAMIC: Calculate derived metrics
         const cost_per_reservation = conversionMetrics.reservations > 0 ? totalSpend / conversionMetrics.reservations : 0;
         const activeCampaigns = freshCampaigns.filter((c: any) => c.status === 'ENABLED' || c.status === 'ACTIVE').length;

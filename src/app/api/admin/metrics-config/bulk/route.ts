@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import type { MetricConfigItem } from '../../../../../lib/default-metrics-config';
+import { buildBulkMetricsConfigRows } from '../../../../../lib/metrics-config-bulk';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -32,16 +33,11 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const {
-      metaMetrics,
-      googleMetrics,
-      metaEnabled,
-      googleEnabled,
-    } = body as {
+    // Platform toggles (metaEnabled/googleEnabled) in the body are ignored on
+    // purpose: see buildBulkMetricsConfigRows.
+    const { metaMetrics, googleMetrics } = body as {
       metaMetrics?: MetricConfigItem[];
       googleMetrics?: MetricConfigItem[];
-      metaEnabled?: boolean;
-      googleEnabled?: boolean;
     };
 
     const { data: clients, error: clientsError } = await supabase
@@ -53,21 +49,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No clients found' }, { status: 404 });
     }
 
-    const now = new Date().toISOString();
-    const rows = clients.map((c) => {
-      const row: Record<string, unknown> = {
-        client_id: c.id,
-        updated_at: now,
-      };
-      if (Array.isArray(metaMetrics)) {
-        row.meta_metrics_config = metaMetrics;
-        row.metrics_config = metaMetrics; // backwards compat
-      }
-      if (Array.isArray(googleMetrics)) row.google_metrics_config = googleMetrics;
-      if (typeof metaEnabled === 'boolean')   row.meta_enabled = metaEnabled;
-      if (typeof googleEnabled === 'boolean') row.google_enabled = googleEnabled;
-      return row;
-    });
+    const rows = buildBulkMetricsConfigRows(
+      clients.map((c) => c.id),
+      { metaMetrics, googleMetrics }
+    );
 
     const { error: upsertError } = await supabase
       .from('client_dashboard_config')

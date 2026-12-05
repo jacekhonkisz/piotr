@@ -70,6 +70,10 @@ export const createClientSchema = z.object({
   google_ads_system_user_token: z.string().optional(),
   google_ads_enabled: z.boolean().optional(),
   reporting_frequency: z.enum(['monthly', 'weekly', 'on_demand']).default('monthly'),
+  weekly_report_enabled: z.boolean().optional(),
+  weekly_send_day: z.number().int().min(1).max(7).optional(),
+  monthly_report_enabled: z.boolean().optional(),
+  monthly_send_day: z.number().int().min(1).max(31).optional(),
   notes: z.string().optional()
 });
 

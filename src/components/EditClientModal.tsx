@@ -5,7 +5,7 @@ import { X, AlertCircle, CheckCircle, Clock, RefreshCw, Key, Shield, Upload, Tra
 import { MetaAPIService } from '../lib/meta-api-optimized';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../lib/database.types';
-import { getMonthBoundaries, getWeekBoundaries } from '../lib/date-range-utils';
+import { getScheduleConfig, buildScheduleUpdate, getNextSendDates, getReportPeriod, formatWeekLabel } from '../lib/report-schedule';
 
 type Client = Database['public']['Tables']['clients']['Row'];
 
@@ -15,6 +15,16 @@ interface EditClientModalProps {
   onUpdate: (clientId: string, updates: Partial<Client>) => Promise<void>;
   client: Client | null;
 }
+
+const WEEKDAYS = [
+                  {value: 1, label: 'Poniedziałek'},
+                  {value: 2, label: 'Wtorek'},
+                  {value: 3, label: 'Środa'},
+                  {value: 4, label: 'Czwartek'},
+                  {value: 5, label: 'Piątek'},
+                  {value: 6, label: 'Sobota'},
+                  {value: 7, label: 'Niedziela'}
+                ];
 
 export default function EditClientModal({ isOpen, onClose, onUpdate, client }: EditClientModalProps) {
   const [formData, setFormData] = useState({
@@ -28,8 +38,10 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
     google_ads_customer_id: '',
     google_ads_refresh_token: '',
     google_ads_enabled: false,
-    reporting_frequency: 'monthly' as Database['public']['Enums']['reporting_frequency'],
-    send_day: 5,
+    weekly_report_enabled: false,
+    weekly_send_day: 3,
+    monthly_report_enabled: true,
+    monthly_send_day: 5,
     notes: '',
     contact_emails: [] as string[]
   });
@@ -92,8 +104,10 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
         google_ads_customer_id: client.google_ads_customer_id || '',
         google_ads_refresh_token: client.google_ads_refresh_token || '',
         google_ads_enabled: client.google_ads_enabled || false,
-        reporting_frequency: client.reporting_frequency || 'monthly',
-        send_day: client.send_day || 5,
+        weekly_report_enabled: getScheduleConfig(client).weekly.enabled,
+        weekly_send_day: getScheduleConfig(client).weekly.day,
+        monthly_report_enabled: getScheduleConfig(client).monthly.enabled,
+        monthly_send_day: getScheduleConfig(client).monthly.day,
         notes: client.notes || '',
         contact_emails: additionalEmails
       });
@@ -555,8 +569,20 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
       if (formData.email !== client.email) updates.email = formData.email;
       if (formData.company !== client.company) updates.company = formData.company;
       if (formData.ad_account_id !== client.ad_account_id) updates.ad_account_id = formData.ad_account_id;
-      if (formData.reporting_frequency !== client.reporting_frequency) updates.reporting_frequency = formData.reporting_frequency;
-      if (formData.send_day !== client.send_day) updates.send_day = formData.send_day;
+      const savedSchedule = getScheduleConfig(client);
+      const scheduleChanged =
+        formData.weekly_report_enabled !== savedSchedule.weekly.enabled ||
+        formData.weekly_send_day !== savedSchedule.weekly.day ||
+        formData.monthly_report_enabled !== savedSchedule.monthly.enabled ||
+        formData.monthly_send_day !== savedSchedule.monthly.day;
+      if (scheduleChanged) {
+        Object.assign(updates, buildScheduleUpdate({
+          weekly_report_enabled: formData.weekly_report_enabled,
+          weekly_send_day: formData.weekly_send_day,
+          monthly_report_enabled: formData.monthly_report_enabled,
+          monthly_send_day: formData.monthly_send_day
+        }));
+      }
       if (formData.notes !== client.notes) updates.notes = formData.notes;
       
       // Update contact_emails - ensure main email is always first and no duplicates
@@ -609,124 +635,41 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
     }
   };
 
-  // Helper functions (same as calendar page and reports page)
-  const getWeekNumber = (date: Date) => {
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-    const dayNum = d.getUTCDay() || 7;
-    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-    return Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  };
-
-  const generatePeriodId = (date: Date, type: 'monthly' | 'weekly') => {
-    if (type === 'monthly') {
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    } else {
-      const year = date.getFullYear();
-      const week = getWeekNumber(date);
-      return `${year}-W${String(week).padStart(2, '0')}`;
-    }
-  };
-
-  const calculateUpcomingEmails = (frequency: string, sendDay: number) => {
-    if (frequency === 'on_demand' || !sendDay) {
-      setUpcomingEmails([]);
-      return;
-    }
-
-    const emails = [];
-    const today = new Date();
-    
-    if (frequency === 'monthly') {
-      // Generate next 3 monthly emails
-      for (let i = 0; i < 3; i++) {
-        const targetMonth = new Date(today.getFullYear(), today.getMonth() + i, sendDay);
-        
-        // If the send day for this month has already passed, move to next month
-        if (targetMonth < today) {
-          targetMonth.setMonth(targetMonth.getMonth() + 1);
-        }
-        
-        // Generate period ID for the month being reported
-        const reportMonth = new Date(targetMonth.getFullYear(), targetMonth.getMonth(), 1);
-        const periodId = generatePeriodId(reportMonth, 'monthly');
-        
-        // Calculate the actual report period dates
-        const [year, month] = periodId.split('-').map(Number);
-        const validYear = year || today.getFullYear();
-        const validMonth = month || (today.getMonth() + 1);
-        const isCurrentMonth = validYear === today.getFullYear() && validMonth === (today.getMonth() + 1);
-        
-        let periodDisplay;
-        if (isCurrentMonth) {
-          const startDate = new Date(Date.UTC(validYear, validMonth - 1, 1));
-          periodDisplay = `${startDate.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' })} (do dziś)`;
-        } else {
-          const dateRange = getMonthBoundaries(validYear, validMonth);
-          const startDate = new Date(dateRange.start);
-          periodDisplay = startDate.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
-        }
-        
-        emails.push({
-          date: targetMonth.toLocaleDateString('pl-PL'),
-          period: periodDisplay,
-          type: 'Miesięczny raport'
-        });
-      }
-    } else if (frequency === 'weekly') {
-      // Generate next 4 weekly emails
-      const today = new Date();
-      let currentDate = new Date(today);
-      
-      // Find the next occurrence of the send day
-      const targetWeekday = sendDay; // 1=Monday, 7=Sunday
-      const currentWeekday = currentDate.getDay() || 7; // Convert Sunday(0) to 7
-      
-      let daysToNext = targetWeekday - currentWeekday;
-      if (daysToNext <= 0) {
-        daysToNext += 7; // Move to next week
-      }
-      
-      for (let i = 0; i < 4; i++) {
-        const sendDate = new Date(currentDate);
-        sendDate.setDate(currentDate.getDate() + daysToNext + (i * 7));
-        
-        // Generate period ID for the week being reported
-        const reportWeek = new Date(sendDate);
-        const weekPeriodId = generatePeriodId(reportWeek, 'weekly');
-        
-        // Calculate the actual report period dates
-        const [year, weekStr] = weekPeriodId.split('-W');
-        const week = parseInt(weekStr || '1');
-        
-        // Calculate week boundaries
-        const yearNum = parseInt(year || today.getFullYear().toString());
-        const jan4 = new Date(yearNum, 0, 4);
-        const startOfWeek1 = new Date(jan4);
-        startOfWeek1.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7));
-        const weekStartDate = new Date(startOfWeek1);
-        weekStartDate.setDate(startOfWeek1.getDate() + (week - 1) * 7);
-        const dateRange = getWeekBoundaries(weekStartDate);
-        
-        const periodDisplay = `Tydzień ${new Date(dateRange.start).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' })} - ${new Date(dateRange.end).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
-        
-        emails.push({
-          date: sendDate.toLocaleDateString('pl-PL'),
-          period: periodDisplay,
-          type: 'Tygodniowy raport'
-        });
-      }
-    }
-    
-    setUpcomingEmails(emails);
-  };
-
-  // Calculate upcoming emails when frequency or send day changes
+  // Upcoming sends for both schedules, using the exact period math the
+  // scheduler uses (previous full month / previous Mon–Sun week, UTC).
   useEffect(() => {
-    if (formData.reporting_frequency && formData.send_day && typeof formData.send_day === 'number') {
-      calculateUpcomingEmails(formData.reporting_frequency, formData.send_day);
+    const emails: Array<{ date: string; period: string; type: string; sort: number }> = [];
+    const fmt = (d: Date) => d.toLocaleDateString('pl-PL', { timeZone: 'UTC' });
+
+    if (formData.weekly_report_enabled) {
+      getNextSendDates({ frequency: 'weekly', sendDay: formData.weekly_send_day }, 4).forEach((d) => {
+        emails.push({
+          date: fmt(d),
+          period: `Tydzień ${formatWeekLabel(getReportPeriod('weekly', d))}`,
+          type: 'Tygodniowy raport',
+          sort: d.getTime()
+        });
+      });
     }
-  }, [formData.reporting_frequency, formData.send_day]);
+    if (formData.monthly_report_enabled) {
+      getNextSendDates({ frequency: 'monthly', sendDay: formData.monthly_send_day }, 3).forEach((d) => {
+        const p = getReportPeriod('monthly', d);
+        emails.push({
+          date: fmt(d),
+          period: new Date(`${p.start}T00:00:00Z`).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+          type: 'Miesięczny raport',
+          sort: d.getTime()
+        });
+      });
+    }
+    emails.sort((x, y) => x.sort - y.sort);
+    setUpcomingEmails(emails.map(({ sort: _sort, ...rest }) => rest));
+  }, [
+    formData.weekly_report_enabled,
+    formData.weekly_send_day,
+    formData.monthly_report_enabled,
+    formData.monthly_send_day
+  ]);
 
   if (!isOpen || !client) return null;
 
@@ -1324,54 +1267,70 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
             </div>
           )}
           
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Reporting Frequency
+          <div className="space-y-3">
+            <label className="block text-sm font-medium text-gray-700">
+              Harmonogram raportów (można włączyć oba)
             </label>
-            <select
-              value={formData.reporting_frequency}
-              onChange={(e) => setFormData({...formData, reporting_frequency: e.target.value as any})}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
-            >
-            <option value="monthly">Miesięczny</option>
-            <option value="weekly">Tygodniowy</option>
-              <option value="on_demand">On Demand</option>
-            </select>
-          </div>
-          
-          {(formData.reporting_frequency === 'monthly' || formData.reporting_frequency === 'weekly') && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Send Day
-                {formData.reporting_frequency === 'monthly' ? ' (Day of month)' : ' (Day of week)'}
+
+            <div className="rounded-lg border border-gray-200 p-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                <input
+                  type="checkbox"
+                  checked={formData.weekly_report_enabled}
+                  onChange={(e) => setFormData({...formData, weekly_report_enabled: e.target.checked})}
+                  className="h-4 w-4"
+                />
+                Raport tygodniowy (za poprzedni tydzień pon–niedz)
               </label>
-              <select
-                value={formData.send_day}
-                onChange={(e) => setFormData({...formData, send_day: parseInt(e.target.value)})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                {formData.reporting_frequency === 'monthly' ? (
-                  // Days 1-31 for monthly
-                  Array.from({length: 31}, (_, i) => i + 1).map(day => (
-                    <option key={day} value={day}>{day}</option>
-                  ))
-                ) : (
-                  // Days 1-7 for weekly (Monday=1, Sunday=7)
-                  [
-                    {value: 1, label: 'Monday'},
-                    {value: 2, label: 'Tuesday'},
-                    {value: 3, label: 'Wednesday'},
-                    {value: 4, label: 'Thursday'},
-                    {value: 5, label: 'Friday'},
-                    {value: 6, label: 'Saturday'},
-                    {value: 7, label: 'Sunday'}
-                  ].map(day => (
-                    <option key={day.value} value={day.value}>{day.label}</option>
-                  ))
-                )}
-              </select>
+              {formData.weekly_report_enabled && (
+                <div className="mt-2">
+                  <label className="block text-xs text-gray-600 mb-1">Dzień wysyłki (dzień tygodnia)</label>
+                  <select
+                    value={formData.weekly_send_day}
+                    onChange={(e) => setFormData({...formData, weekly_send_day: parseInt(e.target.value)})}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  >
+                    {WEEKDAYS.map(day => (
+                      <option key={day.value} value={day.value}>{day.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
-          )}
+
+            <div className="rounded-lg border border-gray-200 p-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                <input
+                  type="checkbox"
+                  checked={formData.monthly_report_enabled}
+                  onChange={(e) => setFormData({...formData, monthly_report_enabled: e.target.checked})}
+                  className="h-4 w-4"
+                />
+                Raport miesięczny (za poprzedni miesiąc)
+              </label>
+              {formData.monthly_report_enabled && (
+                <div className="mt-2">
+                  <label className="block text-xs text-gray-600 mb-1">Dzień wysyłki (dzień miesiąca)</label>
+                  <select
+                    value={formData.monthly_send_day}
+                    onChange={(e) => setFormData({...formData, monthly_send_day: parseInt(e.target.value)})}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  >
+                    {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                      <option key={day} value={day}>{day}</option>
+                    ))}
+                  </select>
+                  {formData.monthly_send_day > 28 && (
+                    <p className="mt-1 text-xs text-gray-500">W krótszych miesiącach raport wyjdzie ostatniego dnia miesiąca.</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!formData.weekly_report_enabled && !formData.monthly_report_enabled && (
+              <p className="text-xs text-gray-500">Brak automatycznej wysyłki (tryb na żądanie).</p>
+            )}
+          </div>
 
           {/* Upcoming Emails Preview */}
           {upcomingEmails.length > 0 && (
