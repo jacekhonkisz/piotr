@@ -73,6 +73,7 @@ export type Database = {
           booking_step_3: number | null
           campaign_data: Json | null
           click_to_call: number | null
+          ad_calls: number
           client_id: string
           conversion_value: number | null
           cost_per_reservation: number | null
@@ -115,6 +116,7 @@ export type Database = {
           booking_step_3?: number | null
           campaign_data?: Json | null
           click_to_call?: number | null
+          ad_calls?: number
           client_id: string
           conversion_value?: number | null
           cost_per_reservation?: number | null
@@ -157,6 +159,7 @@ export type Database = {
           booking_step_3?: number | null
           campaign_data?: Json | null
           click_to_call?: number | null
+          ad_calls?: number
           client_id?: string
           conversion_value?: number | null
           cost_per_reservation?: number | null
@@ -591,6 +594,7 @@ export type Database = {
           booking_step_2: number
           campaigns_count: number
           click_to_call: number
+          ad_calls: number
           client_id: string
           cost_per_reservation: number
           created_at: string
@@ -615,6 +619,7 @@ export type Database = {
           booking_step_2?: number
           campaigns_count?: number
           click_to_call?: number
+          ad_calls?: number
           client_id: string
           cost_per_reservation?: number
           created_at?: string
@@ -639,6 +644,7 @@ export type Database = {
           booking_step_2?: number
           campaigns_count?: number
           click_to_call?: number
+          ad_calls?: number
           client_id?: string
           cost_per_reservation?: number
           created_at?: string

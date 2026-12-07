@@ -176,6 +176,7 @@ interface ReportData {
       roas: number;
       emailContacts: number;
       phoneContacts: number;
+      adCalls?: number;
     };
     campaigns: any[];
     funnel: {
@@ -221,6 +222,7 @@ interface ReportData {
       roas: number;
       emailContacts: number;
       phoneContacts: number;
+      adCalls?: number;
     };
     campaigns: any[];
     funnel: {
@@ -774,8 +776,17 @@ const generateMetaMetricsSection = (reportData: ReportData) => {
   if (pdfMetricVisible(reportData, 'meta', 'contact', 'click_to_call')) {
     metaContactCards.push(
       renderMetricCard(
-      pdfMetricLabel(reportData, 'meta', 'contact', 'click_to_call', 'Kliknięcia w numer telefonu/połączenia z reklam'),
+      pdfMetricLabel(reportData, 'meta', 'contact', 'click_to_call', 'Kliknięcia w numer telefonu'),
         formatNumber(metrics.phoneContacts),
+        null
+      )
+    );
+  }
+  if (pdfMetricVisible(reportData, 'meta', 'contact', 'ad_calls')) {
+    metaContactCards.push(
+      renderMetricCard(
+        pdfMetricLabel(reportData, 'meta', 'contact', 'ad_calls', 'Połączenia z reklam'),
+        formatNumber(metrics.adCalls || 0),
         null
       )
     );
@@ -3966,7 +3977,8 @@ function combinedMetrics(reportData: ReportData) {
   const costPerReservation = safeDivide(totalSpend, totalReservations) || 0;
   const emailContacts = safeNumber(meta?.emailContacts) + safeNumber(google?.emailContacts);
   const phoneContacts = safeNumber(meta?.phoneContacts) + safeNumber(google?.phoneContacts);
-  return { totalSpend, totalReservations, totalReservationValue, roas, costPerReservation, contacts: emailContacts + phoneContacts, emailContacts, phoneContacts };
+  const adCalls = safeNumber(meta?.adCalls);
+  return { totalSpend, totalReservations, totalReservationValue, roas, costPerReservation, contacts: emailContacts + phoneContacts + adCalls, emailContacts, phoneContacts, adCalls };
 }
 
 function summaryTextBlocks(reportData: ReportData): string[] {
@@ -4659,7 +4671,8 @@ function platformOutcomeCards(reportData: ReportData, platform: ReportPlatform):
   ]);
   const contactCards = buildMetricCards(reportData, platform, 'contact', [
     { key: 'email_contacts', fallback: 'Kontakty e-mail', value: formatNumber(metrics.emailContacts) },
-    { key: 'click_to_call', fallback: 'Kliknięcia w numer telefonu/połączenia z reklam', value: formatNumber(metrics.phoneContacts) },
+    { key: 'click_to_call', fallback: platform === 'meta' ? 'Kliknięcia w numer telefonu' : 'Kliknięcia w numer telefonu/połączenia z reklam', value: formatNumber(metrics.phoneContacts) },
+    ...(platform === 'meta' ? [{ key: 'ad_calls', fallback: 'Połączenia z reklam', value: formatNumber(metrics.adCalls || 0) }] : []),
     { key: 'offline_reservations', fallback: 'Potencjał offline', value: formatNumber(offline.potentialOfflineReservations) },
   ]);
   return metricStrip([...cards, ...contactCards], 2);
@@ -6520,7 +6533,8 @@ async function fetchReportData(clientId: string, dateRange: { start: string; end
           totalReservationValue: totalReservationValue,
           roas: sanitizeNumber(conversionMetrics.roas),
           emailContacts: emailContacts,
-          phoneContacts: phoneContacts
+          phoneContacts: phoneContacts,
+          adCalls: sanitizeNumber(conversionMetrics.ad_calls)
         },
         campaigns: campaigns,
         funnel: {
@@ -7126,7 +7140,8 @@ export async function POST(request: NextRequest) {
         totalReservationValue: reservationValue,
         roas: totalSpend > 0 ? reservationValue / totalSpend : 0,
         emailContacts: campaigns.reduce((sum: number, c: any) => sum + (c.email_contacts || 0), 0),
-        phoneContacts: campaigns.reduce((sum: number, c: any) => sum + (c.click_to_call || 0), 0)
+        phoneContacts: campaigns.reduce((sum: number, c: any) => sum + (c.click_to_call || 0), 0),
+        adCalls: campaigns.reduce((sum: number, c: any) => sum + (c.ad_calls || 0), 0)
       };
       
       const funnel = {

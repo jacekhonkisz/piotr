@@ -143,6 +143,7 @@ export async function saveMonthlySummary(params: {
     total_clicks: number;
     total_conversions: number;
     click_to_call: number;
+    ad_calls?: number;
     email_contacts: number;
     booking_step_1: number;
     booking_step_2: number;
@@ -197,6 +198,7 @@ export async function saveMonthlySummary(params: {
     total_clicks: metrics.total_clicks,
     total_conversions: metrics.total_conversions,
     click_to_call: metrics.click_to_call,
+    ad_calls: metrics.ad_calls,
     email_contacts: metrics.email_contacts,
     booking_step_1: metrics.booking_step_1,
     booking_step_2: metrics.booking_step_2,

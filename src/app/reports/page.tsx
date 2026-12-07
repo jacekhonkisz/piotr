@@ -28,7 +28,7 @@ import { useAuth } from '../../components/AuthProvider';
 import { supabase } from '../../lib/supabase';
 import type { Database } from '../../lib/database.types';
 import { getMonthBoundaries, getWeekBoundaries, getISOWeekStartDate, getWeeksInYear } from '../../lib/date-range-utils';
-import { selectMetaPhoneClicks } from '../../lib/meta-actions-parser';
+import { selectMetaPhoneClicks, extractMetaContactFromConversions } from '../../lib/meta-actions-parser';
 import { isCurrentWeekPeriod, parseWeekPeriodId } from '../../lib/week-utils';
 import { cpcFromStats, ctrPercentFromStats } from '../../lib/ctr-from-stats';
 import { getDefaultAdsProvider, hasGoogleAds as clientHasGoogleAds, hasMetaAds as clientHasMetaAds } from '../../lib/ads-provider-utils';
@@ -415,6 +415,7 @@ interface Campaign {
   
   // Conversion tracking metrics
   click_to_call?: number;
+  ad_calls?: number;
   email_contacts?: number;
   booking_step_1?: number;
   reservations?: number;
@@ -434,6 +435,7 @@ interface MonthlyReport {
   campaigns: Campaign[];
   conversionMetrics?: {
     click_to_call: number;
+    ad_calls?: number;
     email_contacts: number;
     booking_step_1: number;
     reservations: number;
@@ -467,6 +469,7 @@ interface WeeklyReport {
   campaigns: Campaign[];
   conversionMetrics?: {
     click_to_call: number;
+    ad_calls?: number;
     email_contacts: number;
     booking_step_1: number;
     reservations: number;
@@ -1097,6 +1100,7 @@ function ReportsPageContent() {
         const transformedCampaigns: Campaign[] = allCampaigns.map((campaign: any, index: number) => {
           // Parse conversion tracking data from actions array
           let click_to_call = 0;
+          let ad_calls = 0;
           let email_contacts = 0;
           let reservations = 0;
           let reservation_value = 0;
@@ -1130,15 +1134,12 @@ function ReportsPageContent() {
             });
           }
           
-          // 1. Potencjalne kontakty telefoniczne (PHONE)
-          // Priority: Havet PBM custom event > standard click_to_call
-          click_to_call = selectMetaPhoneClicks(actionMap);
-          
-          // 2. Potencjalne kontakty email (EMAIL)
-          // Priority: Havet PBM custom event > standard lead
-          email_contacts = actionMap.get('offsite_conversion.custom.2770488499782793') ||  // Havet PBM
-                          actionMap.get('lead') || 
-                          actionMap.get('onsite_conversion.lead_grouped') || 0;
+          // 1-2. Kontakty: kliknięcia w numer / e-mail liczone ze zdarzeń PIKSELA (conversions[]),
+          // połączenia z reklam (call ads) osobno. Konwersje niestandardowe nie są używane.
+          const pixelContact = extractMetaContactFromConversions(campaign.conversions || []);
+          click_to_call = pixelContact.click_to_call;
+          email_contacts = pixelContact.email_contacts;
+          ad_calls = selectMetaPhoneClicks(actionMap);
           
           // 3. Booking Step 1 (Search) - use ONLY omni_search
           booking_step_1 = actionMap.get('omni_search') || 
@@ -1179,6 +1180,7 @@ function ReportsPageContent() {
             objective: campaign.objective || undefined,
             // Conversion tracking fields (parsed from actions)
             click_to_call,
+            ad_calls,
             email_contacts,
             reservations,
             reservation_value,
@@ -1359,6 +1361,7 @@ function ReportsPageContent() {
         // Use already-parsed conversion tracking data from API response
         // The Meta API service already processes the actions and action_values
         const click_to_call = campaign.click_to_call || 0;
+        const ad_calls = campaign.ad_calls || 0;
         const email_contacts = campaign.email_contacts || 0;
         const reservations = campaign.reservations || 0;
         const reservation_value = campaign.reservation_value || 0;
@@ -1388,6 +1391,7 @@ function ReportsPageContent() {
           objective: campaign.objective || undefined,
           // Conversion tracking fields (parsed from actions)
           click_to_call,
+          ad_calls,
           email_contacts,
           reservations,
           reservation_value,
@@ -1409,6 +1413,7 @@ function ReportsPageContent() {
         campaigns: campaigns,
         conversionMetrics: {
           click_to_call: apiConversionMetrics.click_to_call || 0,
+          ad_calls: apiConversionMetrics.ad_calls || 0,
           email_contacts: apiConversionMetrics.email_contacts || 0,
           booking_step_1: apiConversionMetrics.booking_step_1 || 0,
           reservations: apiConversionMetrics.reservations || 0,
@@ -2123,6 +2128,7 @@ function ReportsPageContent() {
         // 🔧 FIXED: Always use campaign-level data, enhanced metrics are applied separately
         // The bug was applying enhanced totals to EACH campaign instead of using them as totals
         const click_to_call = campaign.click_to_call || 0;
+        const ad_calls = campaign.ad_calls || 0;
         const email_contacts = campaign.email_contacts || 0;
         const reservations = campaign.reservations || 0;
         const reservation_value = campaign.reservation_value || 0;
@@ -2154,6 +2160,7 @@ function ReportsPageContent() {
           objective: campaign.objective || undefined,
           // Conversion tracking fields (parsed from actions)
           click_to_call,
+          ad_calls,
           email_contacts,
           reservations,
           reservation_value,
@@ -2780,6 +2787,7 @@ function ReportsPageContent() {
           const campaigns: Campaign[] = rawCampaigns.map((campaign: any, index: number) => {
             // Use already-parsed conversion tracking data from API response
             const click_to_call = campaign.click_to_call || 0;
+            const ad_calls = campaign.ad_calls || 0;
             const email_contacts = campaign.email_contacts || 0;
             const reservations = campaign.reservations || 0;
             const reservation_value = campaign.reservation_value || 0;
@@ -2822,6 +2830,7 @@ function ReportsPageContent() {
               objective: campaign.objective || undefined,
               // Conversion tracking fields (parsed from actions)
               click_to_call,
+              ad_calls,
               email_contacts,
               reservations,
               reservation_value,
@@ -3299,6 +3308,7 @@ function ReportsPageContent() {
         reservation_value: 0,
         email_contacts: 0,
         click_to_call: 0,
+        ad_calls: 0,
         booking_step_1: 0,
         booking_step_2: 0,
         booking_step_3: 0
@@ -3330,6 +3340,7 @@ function ReportsPageContent() {
       reservation_value: acc.reservation_value + (campaign.reservation_value || 0),
       email_contacts: acc.email_contacts + (campaign.email_contacts || 0),
       click_to_call: acc.click_to_call + (campaign.click_to_call || 0),
+      ad_calls: acc.ad_calls + (campaign.ad_calls || 0),
       booking_step_1: acc.booking_step_1 + (campaign.booking_step_1 || 0),
       booking_step_2: acc.booking_step_2 + (campaign.booking_step_2 || 0),
       booking_step_3: acc.booking_step_3 + (campaign.booking_step_3 || 0)
@@ -3344,6 +3355,7 @@ function ReportsPageContent() {
       reservation_value: 0,
       email_contacts: 0,
       click_to_call: 0,
+      ad_calls: 0,
       booking_step_1: 0,
       booking_step_2: 0,
       booking_step_3: 0

@@ -14,6 +14,7 @@ interface DailyInsight {
   cpc: number;
   // Conversion metrics
   click_to_call?: number;
+  ad_calls?: number;
   email_contacts?: number;
   booking_step_1?: number;
   reservations?: number;
@@ -29,6 +30,7 @@ interface DailyAggregatedData {
   total_conversions: number;
   campaigns_count: number;
   click_to_call: number;
+  ad_calls?: number;
   email_contacts: number;
   booking_step_1: number;
   reservations: number;
@@ -139,6 +141,7 @@ export class DailyDataFetcher {
           total_conversions: 0,
           campaigns_count: 0,
           click_to_call: 0,
+          ad_calls: 0,
           email_contacts: 0,
           booking_step_1: 0,
           reservations: 0,
@@ -161,6 +164,7 @@ export class DailyDataFetcher {
       
       // Aggregate conversion metrics
       dayData.click_to_call += Number(insight.click_to_call || 0);
+      dayData.ad_calls = (dayData.ad_calls || 0) + Number(insight.ad_calls || 0);
       dayData.email_contacts += Number(insight.email_contacts || 0);
       dayData.booking_step_1 += Number(insight.booking_step_1 || 0);
       dayData.reservations += Number(insight.reservations || 0);
@@ -209,6 +213,7 @@ export class DailyDataFetcher {
             total_spend: dayData.total_spend,
             total_conversions: dayData.total_conversions,
             click_to_call: dayData.click_to_call,
+            ad_calls: dayData.ad_calls,
             email_contacts: dayData.email_contacts,
             booking_step_1: dayData.booking_step_1,
             reservations: dayData.reservations,

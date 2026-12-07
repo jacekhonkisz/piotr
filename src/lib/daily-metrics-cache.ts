@@ -25,6 +25,7 @@ export interface DailyMetrics {
   data_source: string;
   // Conversion metrics for daily tracking
   click_to_call?: number;
+  ad_calls?: number;
   email_contacts?: number;
   booking_step_1?: number;
   booking_step_2?: number;
@@ -184,6 +185,7 @@ export class DailyMetricsCache {
         data_source: record.data_source || 'database',
         // Include conversion metrics if available
         click_to_call: record.click_to_call || 0,
+        ad_calls: record.ad_calls || 0,
         email_contacts: record.email_contacts || 0,
         booking_step_1: record.booking_step_1 || 0,
         booking_step_2: record.booking_step_2 || 0,
@@ -272,6 +274,7 @@ export class DailyMetricsCache {
           data_source: 'calculated',
           // Initialize conversion metrics
           click_to_call: 0,
+          ad_calls: 0,
           email_contacts: 0,
           booking_step_1: 0,
           booking_step_2: 0,
@@ -290,6 +293,7 @@ export class DailyMetricsCache {
       
       // Aggregate conversion metrics if available
       daily.click_to_call! += parseInt(campaign.click_to_call) || 0;
+      daily.ad_calls = (daily.ad_calls || 0) + (parseInt(campaign.ad_calls) || 0);
       daily.email_contacts! += parseInt(campaign.email_contacts) || 0;
       daily.booking_step_1! += parseInt(campaign.booking_step_1) || 0;
       daily.booking_step_2! += parseInt(campaign.booking_step_2) || 0;

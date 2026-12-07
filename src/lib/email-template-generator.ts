@@ -33,6 +33,7 @@ export interface MonthlyReportData {
     cpc: number;
     emailClicks: number;
     phoneClicks: number;
+    adCalls?: number;
     bookingStep1: number;
     bookingStep2: number;
     bookingStep3: number;
@@ -112,7 +113,8 @@ Kliknięcia linku: ${reportData.metaAds.linkClicks.toLocaleString('pl-PL')}
 CTR (link): ${reportData.metaAds.ctr.toFixed(2)}%
 CPC (link): ${reportData.metaAds.cpc.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
 Kliknięcia w adres e-mail: ${reportData.metaAds.emailClicks.toLocaleString('pl-PL')}
-Kliknięcia w numer telefonu/połączenia z reklam: ${reportData.metaAds.phoneClicks.toLocaleString('pl-PL')}
+Kliknięcia w numer telefonu: ${reportData.metaAds.phoneClicks.toLocaleString('pl-PL')}
+Połączenia z reklam: ${(reportData.metaAds.adCalls || 0).toLocaleString('pl-PL')}
 Wyszukiwania (booking step 1): ${reportData.metaAds.bookingStep1.toLocaleString('pl-PL')}
 Wyświetlenia zawartości (booking step 2): ${reportData.metaAds.bookingStep2.toLocaleString('pl-PL')}
 Zainicjowanie finalizacji zakupu (booking step 3): ${reportData.metaAds.bookingStep3.toLocaleString('pl-PL')}

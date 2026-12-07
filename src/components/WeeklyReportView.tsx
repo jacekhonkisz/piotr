@@ -41,6 +41,7 @@ interface Campaign {
   
   // Conversion tracking metrics
   click_to_call?: number;
+  ad_calls?: number;
   email_contacts?: number;
   booking_step_1?: number;
   booking_step_2?: number;
@@ -69,6 +70,7 @@ interface WeeklyReport {
   campaigns: Campaign[];
   conversionMetrics?: {
     click_to_call: number;
+    ad_calls?: number;
     email_contacts: number;
     booking_step_1: number;
     reservations: number;
@@ -126,7 +128,7 @@ const formatContactCount = (num: number) =>
  */
 const getConversionMetric = (
   report: WeeklyReport | undefined,
-  metric: 'booking_step_1' | 'booking_step_2' | 'booking_step_3' | 'reservations' | 'reservation_value' | 'click_to_call' | 'email_contacts' | 'conversion_value' | 'total_conversion_value',
+  metric: 'booking_step_1' | 'booking_step_2' | 'booking_step_3' | 'reservations' | 'reservation_value' | 'click_to_call' | 'ad_calls' | 'email_contacts' | 'conversion_value' | 'total_conversion_value',
   campaigns: Campaign[]
 ): number => {
   // 🥇 PRIORITY 1: Use conversionMetrics if it has a non-zero value
@@ -821,12 +823,16 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
           // Must match contact cards above: prefer conversionMetrics, then Google row aliases.
           offlineContactBasis =
             getContactMetric(report, campaigns, platform, 'email_contacts') +
-            getContactMetric(report, campaigns, platform, 'click_to_call');
+            getContactMetric(report, campaigns, platform, 'click_to_call') +
+            (platform === 'google' ? 0 : getConversionMetric(report, 'ad_calls', campaigns));
         }
 
         const emailContacts = getContactMetric(report, campaigns, platform, 'email_contacts');
         const phoneContacts = getContactMetric(report, campaigns, platform, 'click_to_call');
-        const totalContacts = emailContacts + phoneContacts;
+        // Calls placed from the Meta ad itself are shown as a separate item (Meta only).
+        const adCalls = platform === 'google' ? 0 : getConversionMetric(report, 'ad_calls', campaigns);
+        const showAdCalls = platform !== 'google' && metricVisible('contact', 'ad_calls');
+        const totalContacts = emailContacts + phoneContacts + adCalls;
         const showEmailContacts = metricVisible('contact', 'email_contacts');
         const showPhoneContacts = metricVisible('contact', 'click_to_call');
         const showCombinedContacts = showEmailContacts || showPhoneContacts;
@@ -1121,6 +1127,12 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                             phoneContacts,
                             effectiveYoYData?.previous?.click_to_call
                           )}
+                        </div>
+                      )}
+                      {showAdCalls && (
+                        <div className="rounded-lg bg-slate-50 p-2.5">
+                          <p className="text-xs text-slate-500">{metricLabel('contact', 'ad_calls', 'Połączenia z reklam')}</p>
+                          <p className="mt-0.5 text-lg font-semibold tabular-nums text-slate-950">{formatContactCount(adCalls)}</p>
                         </div>
                       )}
                     </div>

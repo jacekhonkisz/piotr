@@ -145,6 +145,7 @@ const ICON_BY_KEY: Record<string, { icon: IconType; iconClass: string; iconBgCla
   roas: { icon: TrendingUp, iconClass: 'text-purple-700', iconBgClass: 'bg-purple-50' },
   cost_per_reservation: { icon: WalletCards, iconClass: 'text-rose-700', iconBgClass: 'bg-rose-50' },
   click_to_call: { icon: Target, iconClass: 'text-violet-700', iconBgClass: 'bg-violet-50' },
+  ad_calls: { icon: Target, iconClass: 'text-fuchsia-700', iconBgClass: 'bg-fuchsia-50' },
   email_contacts: { icon: Target, iconClass: 'text-yellow-700', iconBgClass: 'bg-yellow-50' },
   booking_step_1: { icon: ArrowUpRight, iconClass: 'text-blue-700', iconBgClass: 'bg-blue-50' },
   booking_step_2: { icon: ArrowUpRight, iconClass: 'text-blue-700', iconBgClass: 'bg-blue-50' },

@@ -18,7 +18,11 @@ import {
 } from './client-conversion-mappings';
 
 export interface ParsedConversionMetrics {
+  /** Website phone-number clicks counted from the PBM pixel event. */
   click_to_call: number;
+  /** Phone calls placed from the ad itself (Meta call ads / native click-to-call). Shown separately. */
+  ad_calls: number;
+  /** Website e-mail clicks counted from the PBM pixel event. */
   email_contacts: number;
   booking_step_1: number;
   booking_step_2: number;
@@ -33,21 +37,35 @@ export interface ParsedConversionMetrics {
   roas: number;
 }
 
-const PBM_PHONE_EVENT = 'offsite_conversion.custom.1470262077092668';
-const HAVET_EMAIL_EVENT = 'offsite_conversion.custom.2770488499782793';
+/** Lowercase, strip diacritics (incl. ł) so Polish event names match reliably. */
+function normalizeEventName(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/ł/g, 'l');
+}
 
-/** PBM website pixel contact events — attributed counts live in insights `conversions[]`. */
-export const PBM_PIXEL_PHONE_CONVERSION_PATTERNS = [
-  'offsite_conversion.fb_pixel_custom.pbm - kliknięcie w numer telefonu',
-  'offsite_conversion.fb_pixel_custom.pbm - klikniecie w numer telefonu',
-] as const;
+/**
+ * Contact events are counted from the website PIXEL only (event names like
+ * "PBM - kliknięcie w numer telefonu"), never from custom conversions
+ * (`offsite_conversion.custom.<id>`), per the client's decision (Dec 2026).
+ * The matchers are tolerant to wording variants: Lambert's e-mail event is
+ * "PBM - kliknięcie adres e-mail" (no "w"), the others "kliknięcie w adres e-mail".
+ */
+export function isPixelPhoneClickEvent(actionType: string): boolean {
+  const n = normalizeEventName(actionType);
+  if (!n.includes('fb_pixel_custom')) return false;
+  if (n.includes('formularz')) return false;
+  return /klikn\w*\s+(w\s+)?(numer\w*\s+)?telefon/.test(n) || /phone\s*(number)?\s*click|click\w*\s+(on\s+)?phone/.test(n);
+}
 
-export const PBM_PIXEL_EMAIL_CONVERSION_PATTERNS = [
-  'offsite_conversion.fb_pixel_custom.pbm - kliknięcie w adres e-mail',
-  'offsite_conversion.fb_pixel_custom.pbm - klikniecie w adres e-mail',
-  'offsite_conversion.fb_pixel_custom.pbm - kliknięcie w e-mail',
-  'offsite_conversion.fb_pixel_custom.pbm - klikniecie w e-mail',
-] as const;
+export function isPixelEmailClickEvent(actionType: string): boolean {
+  const n = normalizeEventName(actionType);
+  if (!n.includes('fb_pixel_custom')) return false;
+  if (n.includes('formularz')) return false;
+  return /klikn\w*\s+(w\s+)?(adres\w*\s+)?e-?mail/.test(n) || /email\s*click|click\w*\s+(on\s+)?e-?mail/.test(n);
+}
 
 const META_PHONE_EVENT_PRIORITY = [
   // Matches Ads Manager's placed-call result used by Pinea/Arche. The broader
@@ -71,14 +89,6 @@ export function selectMetaPhoneClicks(
 ): number {
   if (configuredActionTypes?.length) {
     return selectFirstMappedActionValue(actionMap, configuredActionTypes);
-  }
-
-  if (actionMap.has(PBM_PHONE_EVENT)) {
-    return actionMap.get(PBM_PHONE_EVENT) || 0;
-  }
-
-  if (forcePBMOnly) {
-    return 0;
   }
 
   for (const actionType of META_PHONE_EVENT_PRIORITY) {
@@ -113,8 +123,6 @@ export function selectAccountMetaPhoneActionType(campaigns: any[]): string | nul
     }
   }
 
-  if (present.has(PBM_PHONE_EVENT)) return PBM_PHONE_EVENT;
-
   for (const actionType of META_PHONE_EVENT_PRIORITY) {
     if (present.has(actionType)) return actionType;
   }
@@ -138,10 +146,6 @@ function buildInsightActionMap(entries: any[] = []): Map<string, number> {
   return map;
 }
 
-function matchesAnyPattern(actionType: string, patterns: readonly string[]): boolean {
-  return patterns.some((pattern) => actionType === pattern || actionType.includes(pattern));
-}
-
 /**
  * Extract phone/email contact metrics from Meta insights `conversions[]`.
  * Many PBM hotel accounts attribute website contact-button clicks here, not in `actions[]`.
@@ -161,9 +165,7 @@ export function extractMetaContactFromConversions(
     click_to_call = selectFirstMappedActionValue(conversionMap, mappedPhone);
   } else {
     for (const [actionType, value] of conversionMap.entries()) {
-      if (matchesAnyPattern(actionType, PBM_PIXEL_PHONE_CONVERSION_PATTERNS)) {
-        click_to_call += value;
-      }
+      if (isPixelPhoneClickEvent(actionType)) click_to_call += value;
     }
   }
 
@@ -171,12 +173,7 @@ export function extractMetaContactFromConversions(
     email_contacts = selectFirstMappedActionValue(conversionMap, mappedEmail);
   } else {
     for (const [actionType, value] of conversionMap.entries()) {
-      if (matchesAnyPattern(actionType, PBM_PIXEL_EMAIL_CONVERSION_PATTERNS)) {
-        email_contacts += value;
-      }
-    }
-    if (email_contacts === 0 && conversionMap.has(HAVET_EMAIL_EVENT)) {
-      email_contacts = conversionMap.get(HAVET_EMAIL_EVENT) || 0;
+      if (isPixelEmailClickEvent(actionType)) email_contacts += value;
     }
   }
 
@@ -282,6 +279,7 @@ export function parseMetaActions(
   
   const metrics: ParsedConversionMetrics = {
     click_to_call: 0,
+    ad_calls: 0,
     email_contacts: 0,
     booking_step_1: 0,
     booking_step_2: 0,
@@ -332,18 +330,28 @@ export function parseMetaActions(
   const mappedStep3 = mappedActionTypes('booking_step_3');
   const mappedReservations = mappedActionTypes('reservations');
 
+  // Website phone / e-mail clicks: pixel events only (see isPixel*ClickEvent).
   if (mappedPhone?.length) {
     metrics.click_to_call = selectFirstMappedActionValue(actionMap, mappedPhone);
-  } else if (accountPhoneActionType !== undefined) {
-    // Account-level selection: every campaign reads the SAME phone action type
-    // so per-campaign fallbacks to broader subtypes cannot inflate the total.
-    metrics.click_to_call = accountPhoneActionType
-      ? actionMap.get(accountPhoneActionType) || 0
-      : 0;
   } else {
-    metrics.click_to_call = selectMetaPhoneClicks(actionMap, forcePBMOnly);
+    for (const [type, v] of actionMap.entries()) {
+      if (isPixelPhoneClickEvent(type)) metrics.click_to_call += v;
+    }
   }
-  if (mappedEmail) metrics.email_contacts = selectFirstMappedActionValue(actionMap, mappedEmail);
+  if (mappedEmail?.length) {
+    metrics.email_contacts = selectFirstMappedActionValue(actionMap, mappedEmail);
+  } else {
+    for (const [type, v] of actionMap.entries()) {
+      if (isPixelEmailClickEvent(type)) metrics.email_contacts += v;
+    }
+  }
+  // Calls placed from the ad itself: reported separately from website clicks.
+  // Account-level selection keeps every campaign on ONE native call action type.
+  if (accountPhoneActionType !== undefined) {
+    metrics.ad_calls = accountPhoneActionType ? actionMap.get(accountPhoneActionType) || 0 : 0;
+  } else {
+    metrics.ad_calls = selectMetaPhoneClicks(actionMap);
+  }
   if (mappedStep1) metrics.booking_step_1 = selectFirstMappedActionValue(actionMap, mappedStep1);
   if (mappedStep2) metrics.booking_step_2 = selectFirstMappedActionValue(actionMap, mappedStep2);
   if (mappedStep3) metrics.booking_step_3 = selectFirstMappedActionValue(actionMap, mappedStep3);
@@ -365,11 +373,6 @@ export function parseMetaActions(
       if (isNaN(value) || value < 0) {
         logger.debug(`parseMetaActions: Invalid value for action_type "${actionType}": ${action.value}`);
         return; // Skip invalid values
-      }
-      
-      // ✅ EMAIL CONTACTS (website e-mail clicks only — lead/instant forms excluded)
-      if (!mappedEmail && actionType === HAVET_EMAIL_EVENT) {  // Havet PBM email
-        metrics.email_contacts += value;
       }
       
       // ✅ BOOKING STEP 1 - Search (Wyszukiwania)
@@ -550,46 +553,18 @@ export function enhanceCampaignsWithConversions(
     return [];
   }
   
-  // ✅ CRITICAL FIX: Check if ANY campaign has PBM events at account level
-  // If ANY campaign uses PBM, ALL campaigns should use PBM-only logic
-  // This prevents mixing PBM and standard events (which causes double-counting)
-  const pbmEventKey = PBM_PHONE_EVENT;
-  const hasConfiguredPhoneMapping =
-    !!getMappedActionTypes(mappings, 'meta', 'click_to_call');
-  let accountHasPBM = false;
-  
-  // First pass: Check if any campaign has PBM events
-  for (const campaign of campaigns) {
-    if (hasConfiguredPhoneMapping) break;
-    const actions = campaign.actions || [];
-    for (const action of actions) {
-      const actionType = String(action.action_type || '').toLowerCase();
-      if (actionType === pbmEventKey) {
-        accountHasPBM = true;
-        break;
-      }
-    }
-    if (accountHasPBM) break;
-  }
-  
-  if (accountHasPBM) {
-    logger.info(`✅ Account-level PBM detection: Found PBM events in at least one campaign. All campaigns will use PBM-only logic.`);
-  }
-  
-  // Account-level phone source: all campaigns read one action type so mixed
-  // per-campaign fallbacks can't inflate the total.
-  const accountPhoneActionType = hasConfiguredPhoneMapping
-    ? undefined
-    : selectAccountMetaPhoneActionType(campaigns);
+  // Native call-ad action type is chosen once per account so mixed per-campaign
+  // fallbacks cannot inflate the ad_calls total.
+  const accountPhoneActionType = selectAccountMetaPhoneActionType(campaigns);
 
-  // Second pass: Parse each campaign, but force PBM-only if account has PBM
+  // Parse each campaign (pixel clicks and call-ad calls are separate metrics)
   const parsedCampaigns = campaigns.map(campaign => ({
     campaign,
     fromActions: parseMetaActions(
       campaign.actions || [],
       campaign.action_values || [],
       campaign.campaign_name || campaign.name,
-      accountHasPBM,
+      false,
       mappings,
       accountPhoneActionType
     ),
@@ -627,6 +602,7 @@ export function enhanceCampaignsWithConversions(
 export function aggregateConversionMetrics(campaigns: any[]): ParsedConversionMetrics {
   const totals: ParsedConversionMetrics = {
     click_to_call: 0,
+    ad_calls: 0,
     email_contacts: 0,
     booking_step_1: 0,
     booking_step_2: 0,
@@ -659,6 +635,7 @@ export function aggregateConversionMetrics(campaigns: any[]): ParsedConversionMe
 
   campaigns.forEach((campaign) => {
     totals.click_to_call += sanitizeNumber(campaign.click_to_call);
+    totals.ad_calls += sanitizeNumber(campaign.ad_calls);
     totals.email_contacts += sanitizeNumber(campaign.email_contacts);
     totals.booking_step_1 += sanitizeNumber(campaign.booking_step_1);
     totals.booking_step_2 += sanitizeNumber(campaign.booking_step_2);

@@ -93,7 +93,7 @@ export function prepareClientMonthlyReportData(
       googlePhone: googleAdsData?.phoneClicks || 0,
       metaFormSubmits: 0,
       metaEmail: metaAdsData?.emailClicks || 0,
-      metaPhone: metaAdsData?.phoneClicks || 0
+      metaPhone: (metaAdsData?.phoneClicks || 0) + (metaAdsData?.adCalls || 0)
     },
     { metaCampaigns }
   );
@@ -178,6 +178,7 @@ export function prepareClientMonthlyReportData(
       ),
       emailClicks: metaAdsData.emailClicks || 0,
       phoneClicks: metaAdsData.phoneClicks || 0,
+      adCalls: metaAdsData.adCalls || 0,
       bookingStep1: metaAdsData.bookingStep1 || 0,
       bookingStep2: metaAdsData.bookingStep2 || 0,
       bookingStep3: metaAdsData.bookingStep3 || 0,

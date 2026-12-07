@@ -41,6 +41,7 @@ export class ProductionDataManager {
       totalConversions: number;
       // Conversion funnel
       click_to_call: number;
+      ad_calls?: number;
       email_contacts: number;
       booking_step_1: number;
       booking_step_2: number;
@@ -93,6 +94,7 @@ export class ProductionDataManager {
         
         // Conversion funnel
         click_to_call: metrics.click_to_call,
+        ad_calls: metrics.ad_calls,
         email_contacts: metrics.email_contacts,
         booking_step_1: metrics.booking_step_1,
         booking_step_2: metrics.booking_step_2,
@@ -180,6 +182,7 @@ export class ProductionDataManager {
       total_clicks: acc.total_clicks + (record.total_clicks || 0),
       total_conversions: acc.total_conversions + (record.total_conversions || 0),
       click_to_call: acc.click_to_call + (record.click_to_call || 0),
+      ad_calls: acc.ad_calls + (record.ad_calls || 0),
       email_contacts: acc.email_contacts + (record.email_contacts || 0),
       booking_step_1: acc.booking_step_1 + (record.booking_step_1 || 0),
       booking_step_2: acc.booking_step_2 + (record.booking_step_2 || 0),
@@ -194,6 +197,7 @@ export class ProductionDataManager {
       total_clicks: 0,
       total_conversions: 0,
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -221,6 +225,7 @@ export class ProductionDataManager {
     // Create conversion metrics object
     const conversionMetrics = {
       click_to_call: totals.click_to_call,
+      ad_calls: totals.ad_calls,
       email_contacts: totals.email_contacts,
       booking_step_1: totals.booking_step_1,
       booking_step_2: totals.booking_step_2,
@@ -244,6 +249,7 @@ export class ProductionDataManager {
         total_clicks: totals.total_clicks,
         total_conversions: totals.total_conversions,
         click_to_call: totals.click_to_call,
+        ad_calls: totals.ad_calls,
         email_contacts: totals.email_contacts,
         booking_step_1: totals.booking_step_1,
         booking_step_2: totals.booking_step_2,
@@ -409,6 +415,7 @@ export class ProductionDataManager {
       totalClicks: acc.totalClicks + (record.total_clicks || 0),
       totalConversions: acc.totalConversions + (record.total_conversions || 0),
       click_to_call: acc.click_to_call + (record.click_to_call || 0),
+      ad_calls: acc.ad_calls + (record.ad_calls || 0),
       email_contacts: acc.email_contacts + (record.email_contacts || 0),
       booking_step_1: acc.booking_step_1 + (record.booking_step_1 || 0),
       booking_step_2: acc.booking_step_2 + (record.booking_step_2 || 0),
@@ -422,6 +429,7 @@ export class ProductionDataManager {
       totalClicks: 0,
       totalConversions: 0,
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -452,6 +460,7 @@ export class ProductionDataManager {
       date_stop: record.date,
       // Conversion metrics
       click_to_call: record.click_to_call || 0,
+      ad_calls: record.ad_calls || 0,
       email_contacts: record.email_contacts || 0,
       booking_step_1: record.booking_step_1 || 0,
       booking_step_2: record.booking_step_2 || 0,
@@ -472,6 +481,7 @@ export class ProductionDataManager {
         },
         conversionMetrics: {
           click_to_call: totals.click_to_call,
+          ad_calls: totals.ad_calls,
           email_contacts: totals.email_contacts,
           booking_step_1: totals.booking_step_1,
           booking_step_2: totals.booking_step_2,

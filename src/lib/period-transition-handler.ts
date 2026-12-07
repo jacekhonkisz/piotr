@@ -212,6 +212,7 @@ export class PeriodTransitionHandler {
       }),
       // Conversion metrics
       click_to_call: cacheData?.conversionMetrics?.click_to_call || 0,
+      ad_calls: cacheData?.conversionMetrics?.ad_calls || 0,
       email_contacts: cacheData?.conversionMetrics?.email_contacts || 0,
       booking_step_1: cacheData?.conversionMetrics?.booking_step_1 || 0,
       booking_step_2: cacheData?.conversionMetrics?.booking_step_2 || 0,
@@ -250,6 +251,7 @@ export class PeriodTransitionHandler {
     const campaigns = cacheData?.campaigns || [];
     const conversionTotals = campaigns.reduce((acc: any, campaign: any) => ({
       click_to_call: acc.click_to_call + (campaign.click_to_call || 0),
+      ad_calls: acc.ad_calls + (campaign.ad_calls || 0),
       email_contacts: acc.email_contacts + (campaign.email_contacts || 0),
       booking_step_1: acc.booking_step_1 + (campaign.booking_step_1 || 0),
       booking_step_2: acc.booking_step_2 + (campaign.booking_step_2 || 0),
@@ -259,6 +261,7 @@ export class PeriodTransitionHandler {
       total_spend: acc.total_spend + (campaign.spend || 0)
     }), {
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -300,6 +303,7 @@ export class PeriodTransitionHandler {
       }),
       // Conversion metrics
       click_to_call: conversionTotals.click_to_call,
+      ad_calls: conversionTotals.ad_calls,
       email_contacts: conversionTotals.email_contacts,
       booking_step_1: conversionTotals.booking_step_1,
       booking_step_2: conversionTotals.booking_step_2,

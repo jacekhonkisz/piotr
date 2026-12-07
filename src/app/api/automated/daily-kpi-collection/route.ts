@@ -127,6 +127,7 @@ export async function POST(request: NextRequest) {
             campaignsCount: totals.campaignsCount + 1,
             // 🔧 FIX: Add conversion metrics aggregation INCLUDING reach and booking_step_3
             clickToCall: totals.clickToCall + (parseInt(campaign.click_to_call) || 0),
+            adCalls: totals.adCalls + (parseInt(campaign.ad_calls) || 0),
             emailContacts: totals.emailContacts + (parseInt(campaign.email_contacts) || 0),
             bookingStep1: totals.bookingStep1 + (parseInt(campaign.booking_step_1) || 0),
             bookingStep2: totals.bookingStep2 + (parseInt(campaign.booking_step_2) || 0),
@@ -142,6 +143,7 @@ export async function POST(request: NextRequest) {
             campaignsCount: 0,
             // 🔧 FIX: Initialize conversion metrics INCLUDING reach and booking_step_3
             clickToCall: 0,
+            adCalls: 0,
             emailContacts: 0,
             bookingStep1: 0,
             bookingStep2: 0,
@@ -172,6 +174,7 @@ export async function POST(request: NextRequest) {
             created_at: new Date().toISOString(),
             // 🔧 FIX: Include conversion metrics in database record INCLUDING reach and booking_step_3
             click_to_call: dailyTotals.clickToCall,
+            ad_calls: dailyTotals.adCalls,
             email_contacts: dailyTotals.emailContacts,
             booking_step_1: dailyTotals.bookingStep1,
             booking_step_2: dailyTotals.bookingStep2,

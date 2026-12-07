@@ -16,6 +16,7 @@ export interface MonthlyTotals {
   averageCpc: number;
   // Conversion metrics
   click_to_call: number;
+  ad_calls?: number;
   email_contacts: number;
   booking_step_1: number;
   booking_step_2: number;
@@ -142,6 +143,7 @@ export class MonthlyFromDailyCalculator {
         totalImpressions: acc.totalImpressions + (record.total_impressions || 0),
         totalConversions: acc.totalConversions + (record.total_conversions || 0),
         click_to_call: acc.click_to_call + (record.click_to_call || 0),
+        ad_calls: acc.ad_calls + (record.ad_calls || 0),
         email_contacts: acc.email_contacts + (record.email_contacts || 0),
         booking_step_1: acc.booking_step_1 + (record.booking_step_1 || 0),
         booking_step_2: acc.booking_step_2 + (record.booking_step_2 || 0),
@@ -154,6 +156,7 @@ export class MonthlyFromDailyCalculator {
       totalImpressions: 0,
       totalConversions: 0,
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -194,6 +197,7 @@ export class MonthlyFromDailyCalculator {
       averageCtr: 0,
       averageCpc: 0,
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
