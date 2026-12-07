@@ -181,6 +181,9 @@ export async function POST(request: NextRequest) {
               emailClicks: mEmailClicks,
               phoneClicks: mPhoneClicks,
               adCalls: Number(metaSummary.ad_calls || 0),
+              bookingStep1: Number(metaSummary.booking_step_1 || 0),
+              bookingStep2: Number(metaSummary.booking_step_2 || 0),
+              bookingStep3: Number(metaSummary.booking_step_3 || 0),
               reservations: mReservations,
               reservationValue: mReservationValue,
               roas: mRoas
