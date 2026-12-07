@@ -349,6 +349,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       
       // Aggregate conversion metrics
       const click_to_call = dailyRecords.reduce((sum, record) => sum + (record.click_to_call || 0), 0);
+      const ad_calls = dailyRecords.reduce((sum, record) => sum + ((record as any).ad_calls || 0), 0);
       const email_contacts = dailyRecords.reduce((sum, record) => sum + (record.email_contacts || 0), 0);
       const booking_step_1 = dailyRecords.reduce((sum, record) => sum + (record.booking_step_1 || 0), 0);
       const booking_step_2 = dailyRecords.reduce((sum, record) => sum + (record.booking_step_2 || 0), 0);
@@ -368,6 +369,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
         average_ctr: averageCtr,
         average_cpc: averageCpc,
         click_to_call,
+        ad_calls,
         email_contacts,
         booking_step_1,
         booking_step_2,
@@ -434,6 +436,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       // Aggregate conversion metrics from daily_kpi_data
       conversionMetrics = {
         click_to_call: dailyKpiData.reduce((sum: number, r: any) => sum + (r.click_to_call || 0), 0),
+        ad_calls: dailyKpiData.reduce((sum: number, r: any) => sum + (r.ad_calls || 0), 0),
         email_contacts: dailyKpiData.reduce((sum: number, r: any) => sum + (r.email_contacts || 0), 0),
         booking_step_1: dailyKpiData.reduce((sum: number, r: any) => sum + (r.booking_step_1 || 0), 0),
         reservations: dailyKpiData.reduce((sum: number, r: any) => sum + (r.reservations || 0), 0),
@@ -468,6 +471,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       const campaignTotalConversionValue = campaigns.reduce((sum: number, c: any) => sum + (c.total_conversion_value || 0), 0);
       conversionMetrics = {
         click_to_call: campaigns.reduce((sum: number, c: any) => sum + (c.click_to_call || 0), 0),
+        ad_calls: campaigns.reduce((sum: number, c: any) => sum + (c.ad_calls || 0), 0),
         email_contacts: campaigns.reduce((sum: number, c: any) => sum + (c.email_contacts || 0), 0),
         booking_step_1: campaigns.reduce((sum: number, c: any) => sum + (c.booking_step_1 || 0), 0),
         reservations: campaigns.reduce((sum: number, c: any) => sum + (c.reservations || 0), 0),
@@ -493,6 +497,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       
       conversionMetrics = {
         click_to_call: storedSummary.click_to_call || 0,
+        ad_calls: storedSummary.ad_calls || 0,
         email_contacts: storedSummary.email_contacts || 0,
         booking_step_1: storedSummary.booking_step_1 || 0,
         reservations: storedSummary.reservations || 0,
@@ -515,6 +520,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       
       conversionMetrics = {
         click_to_call: 0,
+        ad_calls: 0,
         email_contacts: 0,
         booking_step_1: 0,
         reservations: 0,
@@ -937,6 +943,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
           // Calculate conversion metrics from fresh data
           const freshConversionMetrics = {
             click_to_call: freshCampaigns.reduce((sum, c) => sum + (c.click_to_call || 0), 0),
+            ad_calls: freshCampaigns.reduce((sum, c) => sum + (c.ad_calls || 0), 0),
             email_contacts: freshCampaigns.reduce((sum, c) => sum + (c.email_contacts || 0), 0),
             booking_step_1: freshCampaigns.reduce((sum, c) => sum + (c.booking_step_1 || 0), 0),
             booking_step_2: freshCampaigns.reduce((sum, c) => sum + (c.booking_step_2 || 0), 0),
@@ -1211,6 +1218,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
                     // Enhance cache data with conversion metrics
                     enhancedCacheData.conversionMetrics = {
                       click_to_call: summaryData.click_to_call || 0,
+                      ad_calls: summaryData.ad_calls || 0,
                       email_contacts: summaryData.email_contacts || 0,
                       booking_step_1: summaryData.booking_step_1 || 0,
                       reservations: summaryData.reservations || 0,
@@ -1287,6 +1295,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
                     // Enhance cache data with conversion metrics
                     enhancedCacheData.conversionMetrics = {
                       click_to_call: summaryData.click_to_call || 0,
+                      ad_calls: summaryData.ad_calls || 0,
                       email_contacts: summaryData.email_contacts || 0,
                       booking_step_1: summaryData.booking_step_1 || 0,
                       reservations: summaryData.reservations || 0,
@@ -1394,6 +1403,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
                   },
                   conversionMetrics: {
                     click_to_call: 0,
+                    ad_calls: 0,
                     email_contacts: 0,
                     booking_step_1: 0,
                     reservations: 0,
@@ -1435,6 +1445,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
               },
               conversionMetrics: {
                 click_to_call: 0,
+                ad_calls: 0,
                 email_contacts: 0,
                 booking_step_1: 0,
                 reservations: 0,
@@ -1732,6 +1743,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
     const aggregatedConversions = aggregateConversionMetrics(campaignInsights);
     
     const totalClickToCall = aggregatedConversions.click_to_call;
+    const totalAdCalls = aggregatedConversions.ad_calls || 0;
     const totalEmailContacts = aggregatedConversions.email_contacts;
     const totalBookingStep1 = aggregatedConversions.booking_step_1;
     const totalBookingStep2 = aggregatedConversions.booking_step_2;
@@ -1788,6 +1800,7 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       },
       conversionMetrics: {
         click_to_call: totalClickToCall,
+        ad_calls: totalAdCalls,
         email_contacts: totalEmailContacts,
         booking_step_1: totalBookingStep1,
         reservations: totalReservations,

@@ -175,6 +175,7 @@ export async function POST(request: NextRequest) {
               ctr: mCtr,
               emailClicks: mEmailClicks,
               phoneClicks: mPhoneClicks,
+              adCalls: Number(metaSummary.ad_calls || 0),
               reservations: mReservations,
               reservationValue: mReservationValue,
               roas: mRoas

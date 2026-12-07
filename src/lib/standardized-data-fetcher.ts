@@ -44,6 +44,7 @@ export interface StandardizedDataResult {
     };
     conversionMetrics: {
       click_to_call: number;
+      ad_calls?: number;
       email_contacts: number;
       booking_step_1: number;
       booking_step_2: number;
@@ -606,6 +607,7 @@ export class StandardizedDataFetcher {
       totalClicks: acc.totalClicks + (record.total_clicks || 0),
       totalConversions: acc.totalConversions + (record.total_conversions || 0),
       click_to_call: acc.click_to_call + (record.click_to_call || 0),
+      ad_calls: acc.ad_calls + (record.ad_calls || 0),
       email_contacts: acc.email_contacts + (record.email_contacts || 0),
       // ✅ CRITICAL: For Google Ads, booking steps should NOT come from daily_kpi_data
       // They will be set to 0 here and should come from API via campaign_summaries
@@ -621,6 +623,7 @@ export class StandardizedDataFetcher {
       totalClicks: 0,
       totalConversions: 0,
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -676,6 +679,7 @@ export class StandardizedDataFetcher {
     const reservationValue = Math.round(totals.reservation_value * 100) / 100;
     let conversionMetrics = {
       click_to_call: Math.round(totals.click_to_call),
+      ad_calls: Math.round(totals.ad_calls),
       email_contacts: Math.round(totals.email_contacts),
       booking_step_1: Math.round(totals.booking_step_1),
       booking_step_2: Math.round(totals.booking_step_2),
@@ -711,6 +715,7 @@ export class StandardizedDataFetcher {
       const summaryReservationValue = summary.reservation_value || 0;
       conversionMetrics = {
         click_to_call: summary.click_to_call || 0,
+        ad_calls: summary.ad_calls || 0,
         email_contacts: summary.email_contacts || 0,
         booking_step_1: summary.booking_step_1 || 0,
         booking_step_2: summary.booking_step_2 || 0,
@@ -731,6 +736,7 @@ export class StandardizedDataFetcher {
       const dailyReservationValue = totals.reservation_value || 0;
       conversionMetrics = {
         click_to_call: totals.click_to_call,
+        ad_calls: totals.ad_calls,
         email_contacts: totals.email_contacts,
         // ✅ CRITICAL: For Google Ads, booking steps should NEVER come from daily_kpi_data
         // They must come from API only. If no summary found, set to 0.
@@ -773,6 +779,7 @@ export class StandardizedDataFetcher {
       date_stop: record.date,
       // Conversion metrics from daily data INCLUDING reach and booking_step_3
       click_to_call: record.click_to_call || 0,
+      ad_calls: record.ad_calls || 0,
       email_contacts: record.email_contacts || 0,
       booking_step_1: record.booking_step_1 || 0,
       booking_step_2: record.booking_step_2 || 0,
@@ -1102,6 +1109,7 @@ export class StandardizedDataFetcher {
             cpc: parseFloat(campaign.cost_per_inline_link_click || campaign.cpc || '0'),
             cpa: parseFloat(campaign.cpa || '0'),
             click_to_call: campaign.click_to_call || 0,
+            ad_calls: campaign.ad_calls || 0,
             email_contacts: campaign.email_contacts || 0,
             booking_step_1: campaign.booking_step_1 || 0,
             booking_step_2: campaign.booking_step_2 || 0,
@@ -1188,6 +1196,7 @@ export class StandardizedDataFetcher {
           const totalReservationValue = parsedConversionMetrics.reservation_value || 0;
           const liveConversionMetrics = {
             click_to_call: parsedConversionMetrics.click_to_call || 0,
+            ad_calls: parsedConversionMetrics.ad_calls || 0,
             email_contacts: parsedConversionMetrics.email_contacts || 0,
             booking_step_1: parsedConversionMetrics.booking_step_1 || 0,
             booking_step_2: parsedConversionMetrics.booking_step_2 || 0,
@@ -1426,6 +1435,7 @@ export class StandardizedDataFetcher {
         results: monthlyResults?.map(r => ({
           platform: r.platform,
           click_to_call: (r as any).click_to_call,
+          ad_calls: (r as any).ad_calls,
           summary_date: r.summary_date
         }))
       });
@@ -1439,6 +1449,7 @@ export class StandardizedDataFetcher {
           totalClicks: storedSummary?.total_clicks,
           reservations: (storedSummary as any)?.reservations,
           click_to_call: (storedSummary as any)?.click_to_call,
+          ad_calls: (storedSummary as any)?.ad_calls,
           campaignCount: storedSummary?.campaign_data ? (storedSummary.campaign_data as any[]).length : 0,
           periodMatch: storedSummary?.summary_date === dateRange.start,
           requestedPeriod: dateRange.start,
@@ -1547,6 +1558,7 @@ export class StandardizedDataFetcher {
         // This ensures ConversionFunnel displays the value correctly for historical periods
         conversionMetrics: {
           click_to_call: Math.round(sanitizeNumber((storedSummary as any).click_to_call)),
+          ad_calls: Math.round(sanitizeNumber((storedSummary as any).ad_calls)),
           email_contacts: Math.round(sanitizeNumber((storedSummary as any).email_contacts)),
           booking_step_1: Math.round(sanitizeNumber((storedSummary as any).booking_step_1)),
           booking_step_2: Math.round(sanitizeNumber((storedSummary as any).booking_step_2)),
@@ -1598,6 +1610,7 @@ export class StandardizedDataFetcher {
       },
       conversionMetrics: {
         click_to_call: 0,
+        ad_calls: 0,
         email_contacts: 0,
         booking_step_1: 0,
         booking_step_2: 0,

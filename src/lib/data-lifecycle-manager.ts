@@ -322,6 +322,7 @@ export class DataLifecycleManager {
     const fromCampaigns = campaigns.reduce(
       (acc: any, campaign: any) => ({
         click_to_call: acc.click_to_call + googlePhoneContactsFromRow(campaign as Record<string, unknown>),
+        ad_calls: acc.ad_calls + Number(campaign.ad_calls || 0),
         email_contacts: acc.email_contacts + googleEmailContactsFromRow(campaign as Record<string, unknown>),
         booking_step_1: acc.booking_step_1 + Number(campaign.booking_step_1 || 0),
         booking_step_2: acc.booking_step_2 + Number(campaign.booking_step_2 || 0),
@@ -332,6 +333,7 @@ export class DataLifecycleManager {
       }),
       {
         click_to_call: 0,
+        ad_calls: 0,
         email_contacts: 0,
         booking_step_1: 0,
         booking_step_2: 0,
@@ -390,6 +392,7 @@ export class DataLifecycleManager {
       data_source: 'smart_cache_archive',
       last_updated: cacheSnapshotTime(cacheEntry),
       click_to_call: fromCampaigns.click_to_call,
+      ad_calls: fromCampaigns.ad_calls,
       email_contacts: fromCampaigns.email_contacts,
       booking_step_1: fromCampaigns.booking_step_1,
       booking_step_2: fromCampaigns.booking_step_2,
@@ -428,6 +431,7 @@ export class DataLifecycleManager {
     const campaigns = cacheData?.campaigns || [];
     const conversionTotals = campaigns.reduce((acc: any, campaign: any) => ({
       click_to_call: acc.click_to_call + googlePhoneContactsFromRow(campaign as Record<string, unknown>),
+      ad_calls: acc.ad_calls + (campaign.ad_calls || 0),
       email_contacts: acc.email_contacts + googleEmailContactsFromRow(campaign as Record<string, unknown>),
       booking_step_1: acc.booking_step_1 + (campaign.booking_step_1 || 0),
       reservations: acc.reservations + (campaign.reservations || 0),
@@ -436,6 +440,7 @@ export class DataLifecycleManager {
       total_spend: acc.total_spend + (campaign.spend || 0)
     }), {
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       reservations: 0,
@@ -481,6 +486,7 @@ export class DataLifecycleManager {
       data_source: 'smart_cache_archive',
       // Add aggregated conversion metrics
       click_to_call: conversionTotals.click_to_call,
+      ad_calls: conversionTotals.ad_calls,
       email_contacts: conversionTotals.email_contacts,
       booking_step_1: conversionTotals.booking_step_1,
       reservations: conversionTotals.reservations,

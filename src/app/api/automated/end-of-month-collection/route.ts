@@ -312,6 +312,7 @@ export async function POST(request: NextRequest) {
                 average_ctr: averageCtr,
                 average_cpc: averageCpc,
                 click_to_call: Math.round(convMetrics.click_to_call || 0),
+                ad_calls: Math.round((convMetrics as any).ad_calls || 0),
                 email_contacts: Math.round(convMetrics.email_contacts || 0),
                 booking_step_1: Math.round(convMetrics.booking_step_1 || 0),
                 booking_step_2: Math.round(convMetrics.booking_step_2 || 0),

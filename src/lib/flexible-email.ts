@@ -1199,6 +1199,7 @@ Piotr Bajerlein`;
         cpc: number;
         emailClicks: number;
         phoneClicks: number;
+        adCalls?: number;
         bookingStep1: number;
         bookingStep2: number;
         bookingStep3: number;
@@ -1753,7 +1754,8 @@ Piotr Bajerlein`;
                           <tr><td class="metric-label">${metricLabel('metaAds', 'averageCtr', 'CTR (link)')}:</td><td class="metric-value">${reportData.metaAds.ctr.toFixed(2)}%</td></tr>
                           <tr><td class="metric-label">${metricLabel('metaAds', 'averageCpc', 'CPC (link)')}:</td><td class="metric-value">${reportData.metaAds.cpc.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</td></tr>
                           <tr><td class="metric-label">${metricLabel('metaAds', 'email_contacts', 'Kliknięcia w adres e-mail')}:</td><td class="metric-value">${reportData.metaAds.emailClicks.toLocaleString('pl-PL')}</td></tr>
-                          <tr><td class="metric-label">${metricLabel('metaAds', 'click_to_call', 'Kliknięcia w numer telefonu/połączenia z reklam')}:</td><td class="metric-value">${reportData.metaAds.phoneClicks.toLocaleString('pl-PL')}</td></tr>
+                          <tr><td class="metric-label">${metricLabel('metaAds', 'click_to_call', 'Kliknięcia w numer telefonu')}:</td><td class="metric-value">${reportData.metaAds.phoneClicks.toLocaleString('pl-PL')}</td></tr>
+                          <tr><td class="metric-label">${metricLabel('metaAds', 'ad_calls', 'Połączenia z reklam')}:</td><td class="metric-value">${(reportData.metaAds.adCalls || 0).toLocaleString('pl-PL')}</td></tr>
                         </table>
                       </td>
                       <td class="metric-column metric-column-right">
@@ -1849,7 +1851,8 @@ ${metricLabel('metaAds', 'totalClicks', 'Kliknięcia linku')}: ${reportData.meta
 ${metricLabel('metaAds', 'averageCtr', 'CTR (link)')}: ${reportData.metaAds.ctr.toFixed(2)}%
 ${metricLabel('metaAds', 'averageCpc', 'CPC (link)')}: ${reportData.metaAds.cpc.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
 ${metricLabel('metaAds', 'email_contacts', 'Kliknięcia w adres e-mail')}: ${reportData.metaAds.emailClicks.toLocaleString('pl-PL')}
-${metricLabel('metaAds', 'click_to_call', 'Kliknięcia w numer telefonu/połączenia z reklam')}: ${reportData.metaAds.phoneClicks.toLocaleString('pl-PL')}
+${metricLabel('metaAds', 'click_to_call', 'Kliknięcia w numer telefonu')}: ${reportData.metaAds.phoneClicks.toLocaleString('pl-PL')}
+${metricLabel('metaAds', 'ad_calls', 'Połączenia z reklam')}: ${(reportData.metaAds.adCalls || 0).toLocaleString('pl-PL')}
 ${metricLabel('metaAds', 'booking_step_1', 'Wyszukiwania (booking step 1)')}: ${reportData.metaAds.bookingStep1.toLocaleString('pl-PL')}
 ${metricLabel('metaAds', 'booking_step_2', 'Wyświetlenia zawartości (booking step 2)')}: ${reportData.metaAds.bookingStep2.toLocaleString('pl-PL')}
 ${metricLabel('metaAds', 'booking_step_3', 'Zainicjowanie finalizacji zakupu (booking step 3)')}: ${reportData.metaAds.bookingStep3.toLocaleString('pl-PL')}

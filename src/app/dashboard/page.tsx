@@ -50,6 +50,7 @@ interface ClientDashboardData {
   };
   conversionMetrics: {
     click_to_call: number;
+    ad_calls?: number;
     email_contacts: number;
     booking_step_1: number;
     reservations: number;
@@ -845,6 +846,7 @@ export default function DashboardPage() {
       // Create conversion metrics from past campaigns
       const conversionMetrics = (pastCampaigns || []).reduce((acc, campaign: any) => {
         acc.click_to_call += campaign.click_to_call || 0;
+        acc.ad_calls += campaign.ad_calls || 0;
         acc.email_contacts += campaign.email_contacts || 0;
         acc.booking_step_1 += campaign.booking_step_1 || 0;
         acc.reservations += campaign.reservations || 0;
@@ -856,6 +858,7 @@ export default function DashboardPage() {
         return acc;
       }, {
         click_to_call: 0,
+        ad_calls: 0,
         email_contacts: 0,
         booking_step_1: 0,
         reservations: 0,

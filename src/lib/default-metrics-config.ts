@@ -45,7 +45,7 @@ const DEFAULT_VISIBLE: Record<MetricSection, Set<string>> = {
   kpi_cards:       new Set(['totalSpend', 'totalImpressions', 'totalClicks']),
   charts:          new Set(['booking_step_1', 'reservations', 'reservation_value']),
   funnel:          new Set(['booking_step_1', 'booking_step_2', 'booking_step_3', 'reservations', 'reservation_value', 'total_conversion_value', 'roas']),
-  contact:         new Set(['click_to_call', 'email_contacts', 'reservations', 'total_conversion_value', 'offline_reservations', 'offline_value', 'total_value_with_offline', 'cost_percentage', 'cost_per_reservation']),
+  contact:         new Set(['click_to_call', 'ad_calls', 'email_contacts', 'reservations', 'total_conversion_value', 'offline_reservations', 'offline_value', 'total_value_with_offline', 'cost_percentage', 'cost_per_reservation']),
   report_summary:  new Set(['totalSpend', 'totalImpressions', 'totalClicks', 'averageCtr', 'averageCpc', 'reservations', 'reservation_value', 'total_conversion_value', 'roas']),
   campaign_table:  new Set(['campaign_name', 'totalSpend', 'totalImpressions', 'totalClicks', 'totalConversions', 'averageCtr', 'averageCpc', 'reservations', 'reservation_value', 'roas']),
   placement_table: new Set(['placement', 'totalSpend', 'totalImpressions', 'totalClicks', 'averageCtr', 'averageCpc', 'reservations', 'reservation_value']),

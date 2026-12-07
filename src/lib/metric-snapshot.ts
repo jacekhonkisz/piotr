@@ -37,7 +37,7 @@ export function buildMetaMetricSnapshot(
   const reservations = num(c.reservations);
   const reservationValue = num(c.reservation_value);
   const totalConversionValue = num((c as any).total_conversion_value) || num((c as any).conversion_value) || reservationValue;
-  const offlineReservations = Math.round((num(c.email_contacts) + num(c.click_to_call)) * 0.2);
+  const offlineReservations = Math.round((num(c.email_contacts) + num(c.click_to_call) + num((c as any).ad_calls)) * 0.2);
   const avgReservationValue = reservations > 0 ? totalConversionValue / reservations : 0;
   const offlineValue = avgReservationValue * offlineReservations;
   const totalValueWithOffline = totalConversionValue + offlineValue;
@@ -60,6 +60,7 @@ export function buildMetaMetricSnapshot(
     roas: num(c.roas),
     cost_per_reservation: num(c.cost_per_reservation),
     click_to_call: num(c.click_to_call),
+    ad_calls: num((c as any).ad_calls),
     email_contacts: num(c.email_contacts),
     booking_step_1: num(c.booking_step_1),
     booking_step_2: num(c.booking_step_2),

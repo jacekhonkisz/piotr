@@ -1,7 +1,7 @@
 import { generateMonthlyReportTemplate } from '../../lib/email-template-generator';
 
 describe('monthly email template', () => {
-  it('includes the Meta booking funnel and combined phone label', () => {
+  it('includes the Meta booking funnel and phone clicks and ad calls as separate items', () => {
     const template = generateMonthlyReportTemplate('Pinea', 'czerwiec', 2026, {
       dashboardUrl: 'https://example.test/report',
       metaAds: {
@@ -12,6 +12,7 @@ describe('monthly email template', () => {
         cpc: 2,
         emailClicks: 0,
         phoneClicks: 19,
+        adCalls: 7,
         bookingStep1: 4013,
         bookingStep2: 460,
         bookingStep3: 144,
@@ -35,7 +36,8 @@ describe('monthly email template', () => {
       'Zainicjowanie finalizacji zakupu (booking step 3): 144'
     );
     expect(template.text).toContain(
-      'Kliknięcia w numer telefonu/połączenia z reklam: 19'
+      'Kliknięcia w numer telefonu: 19'
     );
+    expect(template.text).toContain('Połączenia z reklam: 7');
   });
 });

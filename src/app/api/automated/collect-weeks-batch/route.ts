@@ -155,6 +155,7 @@ export async function POST(request: NextRequest) {
                 isCurrentWeek: week.offset === 0,
                 conversionMetrics: {
                   click_to_call: campaigns.reduce((sum, c) => sum + (c.click_to_call || 0), 0),
+                  ad_calls: campaigns.reduce((sum, c) => sum + (c.ad_calls || 0), 0),
                   email_contacts: campaigns.reduce((sum, c) => sum + (c.email_contacts || 0), 0),
                   booking_step_1: campaigns.reduce((sum, c) => sum + (c.booking_step_1 || 0), 0),
                   booking_step_2: campaigns.reduce((sum, c) => sum + (c.booking_step_2 || 0), 0),

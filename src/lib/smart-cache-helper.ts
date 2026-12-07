@@ -313,6 +313,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
 
     let realConversionMetrics = {
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -327,6 +328,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
       
       realConversionMetrics = dailyKpiData.reduce((acc, record) => ({
         click_to_call: acc.click_to_call + (record.click_to_call || 0),
+        ad_calls: acc.ad_calls + (record.ad_calls || 0),
         email_contacts: acc.email_contacts + (record.email_contacts || 0),
         booking_step_1: acc.booking_step_1 + (record.booking_step_1 || 0),
         booking_step_2: acc.booking_step_2 + (record.booking_step_2 || 0),
@@ -367,6 +369,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
 
     const conversionMetrics = {
       click_to_call: pickBest(metaConversionMetrics.click_to_call, realConversionMetrics.click_to_call),
+      ad_calls: pickBest(metaConversionMetrics.ad_calls, realConversionMetrics.ad_calls),
       email_contacts: pickBest(metaConversionMetrics.email_contacts, realConversionMetrics.email_contacts),
       booking_step_1: pickBest(metaConversionMetrics.booking_step_1, realConversionMetrics.booking_step_1),
       booking_step_2: pickBest(metaConversionMetrics.booking_step_2, realConversionMetrics.booking_step_2),
@@ -496,6 +499,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
           
           // ✅ CRITICAL: Use PARSED conversion funnel metrics (real per-campaign data!)
           click_to_call: campaign.click_to_call || 0,
+          ad_calls: campaign.ad_calls || 0,
           email_contacts: campaign.email_contacts || 0,
           booking_step_1: campaign.booking_step_1 || 0,
           booking_step_2: campaign.booking_step_2 || 0,
@@ -553,6 +557,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
         
         // ✅ FIX: Add conversion funnel metrics to synthetic campaign too
         click_to_call: conversionMetrics.click_to_call,
+        ad_calls: conversionMetrics.ad_calls,
         email_contacts: conversionMetrics.email_contacts,
         booking_step_1: conversionMetrics.booking_step_1,
         booking_step_2: conversionMetrics.booking_step_2,
@@ -763,6 +768,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
           stats: histStats,
           conversionMetrics: {
             click_to_call: 0,
+            ad_calls: 0,
             email_contacts: 0,
             booking_step_1: 0,
             reservations: histStats.totalConversions,
@@ -1350,6 +1356,7 @@ export async function fetchFreshCurrentWeekData(client: any, targetWeek?: any) {
     // 🔧 FIX: Check daily_kpi_data for real conversion metrics (same as monthly system)
     let realConversionMetrics = {
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -1373,6 +1380,7 @@ export async function fetchFreshCurrentWeekData(client: any, targetWeek?: any) {
         // Aggregate real conversion metrics from daily_kpi_data
         realConversionMetrics = dailyKpiData.reduce((acc: any, record: any) => ({
           click_to_call: acc.click_to_call + (record.click_to_call || 0),
+          ad_calls: acc.ad_calls + (record.ad_calls || 0),
           email_contacts: acc.email_contacts + (record.email_contacts || 0),
           booking_step_1: acc.booking_step_1 + (record.booking_step_1 || 0),
           booking_step_2: acc.booking_step_2 + (record.booking_step_2 || 0),
@@ -1409,6 +1417,7 @@ export async function fetchFreshCurrentWeekData(client: any, targetWeek?: any) {
 
     const conversionMetrics = {
       click_to_call: pickBestWeekly(metaWeeklyConversionMetrics.click_to_call, realConversionMetrics.click_to_call),
+      ad_calls: pickBestWeekly(metaWeeklyConversionMetrics.ad_calls, realConversionMetrics.ad_calls),
       email_contacts: pickBestWeekly(metaWeeklyConversionMetrics.email_contacts, realConversionMetrics.email_contacts),
       booking_step_1: pickBestWeekly(metaWeeklyConversionMetrics.booking_step_1, realConversionMetrics.booking_step_1),
       booking_step_2: pickBestWeekly(metaWeeklyConversionMetrics.booking_step_2, realConversionMetrics.booking_step_2),

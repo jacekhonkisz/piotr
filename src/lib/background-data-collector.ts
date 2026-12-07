@@ -1079,6 +1079,7 @@ export class BackgroundDataCollector {
     const campaigns = data.campaigns || [];
     const conversionTotals = campaigns.reduce((acc: any, campaign: any) => ({
       click_to_call: acc.click_to_call + (campaign.click_to_call || 0),
+      ad_calls: acc.ad_calls + (campaign.ad_calls || 0),
       email_contacts: acc.email_contacts + (campaign.email_contacts || 0),
       booking_step_1: acc.booking_step_1 + (campaign.booking_step_1 || 0),
       booking_step_2: acc.booking_step_2 + (campaign.booking_step_2 || 0),
@@ -1088,6 +1089,7 @@ export class BackgroundDataCollector {
       total_spend: acc.total_spend + parseFloat(campaign.spend || 0) // ✅ FIX: Parse as float to avoid string concatenation
     }), {
       click_to_call: 0,
+      ad_calls: 0,
       email_contacts: 0,
       booking_step_1: 0,
       booking_step_2: 0,
@@ -1192,6 +1194,7 @@ export class BackgroundDataCollector {
       data_source: 'meta_api',
       // Add enhanced conversion metrics (either from Meta API or daily_kpi_data fallback)
       click_to_call: Math.round(enhancedConversionMetrics.click_to_call || 0), // Round to integer
+      ad_calls: Math.round(enhancedConversionMetrics.ad_calls || 0),
       email_contacts: Math.round(enhancedConversionMetrics.email_contacts || 0), // Round to integer
       booking_step_1: Math.round(enhancedConversionMetrics.booking_step_1 || 0), // Round to integer
       reservations: Math.round(enhancedConversionMetrics.reservations || 0), // Round to integer
@@ -1366,6 +1369,7 @@ export class BackgroundDataCollector {
       // For Meta or fallback: Calculate from campaigns
       conversionTotals = campaigns.reduce((acc: any, campaign: any) => ({
         click_to_call: acc.click_to_call + (campaign.click_to_call || 0),
+        ad_calls: acc.ad_calls + (campaign.ad_calls || 0),
         email_contacts: acc.email_contacts + (campaign.email_contacts || 0),
         booking_step_1: acc.booking_step_1 + (campaign.booking_step_1 || 0),
         booking_step_2: acc.booking_step_2 + (campaign.booking_step_2 || 0),
@@ -1375,6 +1379,7 @@ export class BackgroundDataCollector {
         total_spend: acc.total_spend + parseFloat(campaign.spend || 0)
       }), {
         click_to_call: 0,
+        ad_calls: 0,
         email_contacts: 0,
         booking_step_1: 0,
         booking_step_2: 0,
@@ -1430,6 +1435,7 @@ export class BackgroundDataCollector {
       data_source: dataSource, // ✅ Set correct data source
       // Add conversion metrics from Meta API campaigns only (matches monthly behavior)
       click_to_call: Math.round(conversionTotals.click_to_call || 0), // Round to integer
+      ad_calls: Math.round(conversionTotals.ad_calls || 0),
       email_contacts: Math.round(conversionTotals.email_contacts || 0), // Round to integer
       booking_step_1: Math.round(conversionTotals.booking_step_1 || 0), // Round to integer
       reservations: Math.round(conversionTotals.reservations || 0), // Round to integer
