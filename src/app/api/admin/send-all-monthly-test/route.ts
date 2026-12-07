@@ -25,13 +25,18 @@ async function verifyAdmin(request: NextRequest): Promise<{ userId: string; toke
 
   // Allow service role key for local testing (matches generate-pdf calls)
   if (matchesSecret(token, 'SUPABASE_SERVICE_ROLE_KEY')) {
-    const { data: adminProfile } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('role', 'admin')
-      .limit(1)
-      .single();
-    return adminProfile ? { userId: adminProfile.id, token } : null;
+    // Several admin profiles can exist; pick the one that actually owns clients
+    // (the first admin by default may own none, which returned "No clients found").
+    const { data: admins } = await supabase.from('profiles').select('id').eq('role', 'admin');
+    if (!admins?.length) return null;
+    for (const a of admins) {
+      const { count } = await supabase
+        .from('clients')
+        .select('id', { count: 'exact', head: true })
+        .eq('admin_id', a.id);
+      if (count && count > 0) return { userId: a.id, token };
+    }
+    return { userId: admins[0]!.id, token };
   }
 
   const { data: { user }, error } = await supabase.auth.getUser(token);
