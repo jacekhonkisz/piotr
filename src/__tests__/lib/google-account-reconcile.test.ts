@@ -33,6 +33,16 @@ describe('raiseToAccountTotals', () => {
     expect(totals.spend).toBe(27483.03);
   });
 
+  it('raises when only impressions/clicks fall short (Lambert, Oct 2026: spend within 0.5%)', () => {
+    const { totals, adjusted } = raiseToAccountTotals(
+      { spend: 24000, impressions: 661325, clicks: 25345 },
+      { spend: 24010, impressions: 676126, clicks: 25948 }
+    );
+    expect(adjusted).toBe(true);
+    expect(totals.impressions).toBe(676126);
+    expect(totals.clicks).toBe(25948);
+  });
+
   it('ignores a missing or empty account result', () => {
     expect(raiseToAccountTotals(campaignSum, null).adjusted).toBe(false);
     expect(raiseToAccountTotals(campaignSum, { spend: 0 }).adjusted).toBe(false);
