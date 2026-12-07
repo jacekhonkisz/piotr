@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../../lib/supabase';
 import { MetaAPIService } from '../../../../lib/meta-api-optimized';
 import { enhanceCampaignsWithConversions, aggregateConversionMetrics } from '../../../../lib/meta-actions-parser';
+import { reconcileWithAccountTotals } from '../../../../lib/google-account-reconcile';
 import { GoogleAdsAPIService } from '../../../../lib/google-ads-api';
 import logger from '../../../../lib/logger';
 import { verifyCronAuth, createUnauthorizedResponse } from '../../../../lib/cron-auth';
@@ -516,7 +517,7 @@ export async function POST(request: NextRequest) {
                   logger.info(`  Found ${campaigns.length} Google Ads campaigns`);
 
                   // Calculate totals from campaigns
-                  const googleTotals = campaigns.reduce((acc: any, campaign: any) => ({
+                  const campaignSummedGoogleTotals = campaigns.reduce((acc: any, campaign: any) => ({
                     spend: acc.spend + (campaign.spend || 0),
                     impressions: acc.impressions + (campaign.impressions || 0),
                     clicks: acc.clicks + (campaign.clicks || 0),
@@ -533,6 +534,9 @@ export async function POST(request: NextRequest) {
                     click_to_call: 0, email_contacts: 0, booking_step_1: 0,
                     booking_step_2: 0, booking_step_3: 0, reservations: 0, reservation_value: 0
                   });
+
+                  // Spend/impressions/clicks must match the account total (see google-account-reconcile.ts)
+                  const { totals: googleTotals } = await reconcileWithAccountTotals(googleAdsService, startDate, endDate, campaignSummedGoogleTotals);
 
                   const averageCtr = googleTotals.impressions > 0 ? (googleTotals.clicks / googleTotals.impressions) * 100 : 0;
                   const averageCpc = googleTotals.clicks > 0 ? googleTotals.spend / googleTotals.clicks : 0;

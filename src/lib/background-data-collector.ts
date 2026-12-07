@@ -7,6 +7,7 @@ import { getMonthBoundaries } from './date-range-utils';
 import { getMondayOfWeek, getSundayOfWeek, formatDateISO, validateIsMonday, getLastNWeeks } from './week-helpers';
 import { isPeriodComplete } from './summary-freshness';
 import { enhanceCampaignsWithConversions } from './meta-actions-parser';
+import { reconcileWithAccountTotals } from './google-account-reconcile';
 import logger from './logger';
 import { fetchAndStoreGoogleAdsTables } from './google-ads-tables-storage';
 import {
@@ -451,7 +452,7 @@ export class BackgroundDataCollector {
         }
 
         // Calculate totals from Google Ads campaign data
-        const totals = campaigns.reduce((acc: any, campaign: any) => ({
+        const campaignSummedTotals = campaigns.reduce((acc: any, campaign: any) => ({
           spend: acc.spend + (campaign.spend || 0),
           impressions: acc.impressions + (campaign.impressions || 0),
           clicks: acc.clicks + (campaign.clicks || 0),
@@ -469,6 +470,9 @@ export class BackgroundDataCollector {
           click_to_call: 0, email_contacts: 0, booking_step_1: 0,
           booking_step_2: 0, booking_step_3: 0, reservations: 0, reservation_value: 0
         });
+
+        // Spend/impressions/clicks must match the account total (see google-account-reconcile.ts)
+        const { totals } = await reconcileWithAccountTotals(googleAdsService, monthData.startDate, monthData.endDate, campaignSummedTotals);
 
         // Calculate derived metrics
         const ctr = totals.clicks > 0 ? (totals.clicks / totals.impressions) * 100 : 0;
@@ -901,7 +905,7 @@ export class BackgroundDataCollector {
 
           logger.info(`📊 Retrieved ${campaigns.length} Google Ads campaigns for week ${weekData.weekNumber}`);
 
-          const totals: any = campaigns.reduce((acc: any, campaign: any) => ({
+          const campaignSummedTotals: any = campaigns.reduce((acc: any, campaign: any) => ({
             spend: acc.spend + (campaign.spend || 0),
             impressions: acc.impressions + (campaign.impressions || 0),
             clicks: acc.clicks + (campaign.clicks || 0),
@@ -927,6 +931,8 @@ export class BackgroundDataCollector {
             reservation_value: 0,
           });
 
+          // Spend/impressions/clicks must match the account total (see google-account-reconcile.ts)
+          const { totals } = await reconcileWithAccountTotals(googleAdsService, weekData.startDate, weekData.endDate, campaignSummedTotals) as { totals: any };
           totals.ctr = totals.impressions > 0 ? (totals.clicks / totals.impressions) * 100 : 0;
           totals.cpc = totals.clicks > 0 ? totals.spend / totals.clicks : 0;
 

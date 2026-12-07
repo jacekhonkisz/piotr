@@ -14,6 +14,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { GoogleAdsAPIService } from './google-ads-api';
+import { reconcileWithAccountTotals } from './google-account-reconcile';
 import { fetchAndStoreGoogleAdsTables } from './google-ads-tables-storage';
 import {
   fetchGoogleDynamicConversionRowsWithService,
@@ -63,7 +64,7 @@ export async function collectAuthoritativeGoogleMonth(
     };
   }
 
-  const totals = campaigns.reduce(
+  const campaignTotals = campaigns.reduce(
     (acc: any, c: any) => ({
       spend: acc.spend + (c.spend || 0),
       impressions: acc.impressions + (c.impressions || 0),
@@ -83,6 +84,9 @@ export async function collectAuthoritativeGoogleMonth(
       reservations: 0, reservation_value: 0,
     }
   );
+
+  // Spend/impressions/clicks must match the account total (see google-account-reconcile.ts)
+  const { totals } = await reconcileWithAccountTotals(service, startDate, endDate, campaignTotals);
 
   const averageCtr = totals.impressions > 0 ? (totals.clicks / totals.impressions) * 100 : 0;
   const averageCpc = totals.clicks > 0 ? totals.spend / totals.clicks : 0;
