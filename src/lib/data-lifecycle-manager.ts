@@ -7,6 +7,20 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
+/**
+ * When the archived numbers were actually fetched from the ad platform.
+ *
+ * Archives copy the last cache snapshot into campaign_summaries. Stamping the
+ * row with the archive time made a snapshot taken before the period ended
+ * (e.g. Saturday's refresh of a Mon–Sun week) look final to readers, which
+ * then served it instead of live data. Keeping the snapshot time lets the
+ * freshness checks in summary-freshness.ts reject it.
+ */
+function cacheSnapshotTime(cacheEntry: any): string {
+  const t = cacheEntry?.last_updated || cacheEntry?.created_at;
+  return typeof t === 'string' && !Number.isNaN(Date.parse(t)) ? t : new Date().toISOString();
+}
+
 export class DataLifecycleManager {
   private static instance: DataLifecycleManager;
 
@@ -374,7 +388,7 @@ export class DataLifecycleManager {
       campaign_data: cacheData?.campaigns || [],
       meta_tables: cacheData?.metaTables || null,
       data_source: 'smart_cache_archive',
-      last_updated: new Date().toISOString(),
+      last_updated: cacheSnapshotTime(cacheEntry),
       click_to_call: fromCampaigns.click_to_call,
       email_contacts: fromCampaigns.email_contacts,
       booking_step_1: fromCampaigns.booking_step_1,
@@ -475,7 +489,7 @@ export class DataLifecycleManager {
       booking_step_3: conversionTotals.booking_step_3,
       roas: roas,
       cost_per_reservation: cost_per_reservation,
-      last_updated: new Date().toISOString()
+      last_updated: cacheSnapshotTime(cacheEntry)
     };
 
     const { error } = await supabase
@@ -669,7 +683,7 @@ export class DataLifecycleManager {
       google_dynamic_metric_values: cacheData?.dynamicMetricValues || {},
       google_dynamic_metric_rows: cacheData?.dynamicMetricRows || [],
       data_source: dataSource,
-      last_updated: new Date().toISOString()
+      last_updated: cacheSnapshotTime(cacheEntry)
     };
   }
 
@@ -954,7 +968,7 @@ export class DataLifecycleManager {
       reservation_value: conversionTotals.reservation_value,
       roas: roas,
       cost_per_reservation: cost_per_reservation,
-      last_updated: new Date().toISOString()
+      last_updated: cacheSnapshotTime(cacheEntry)
     };
   }
 
