@@ -7,7 +7,7 @@
  * Summing campaigns therefore under-reported spend, impressions and clicks.
  *
  * Stored period totals take spend / impressions / clicks from the account level
- * whenever it is higher than the campaign sum. Campaign rows stay untouched
+ * whenever any of them is materially higher than the campaign sum. Campaign rows stay untouched
  * (per-campaign tables show what is attributable to campaigns). Totals are only
  * ever raised, never lowered.
  */
@@ -28,19 +28,31 @@ export interface AccountTotalsLike {
   clicks?: number;
 }
 
-/** Pure: raise totals to the account totals when the gap is material (>0.5% and >1 zł). */
+/**
+ * Pure: raise totals to the account totals when any of the gaps is material:
+ * spend (>0.5% and >1 zł), impressions (>1% and >100) or clicks (>1% and >20).
+ */
 export function raiseToAccountTotals<T extends ReconcilableTotals>(
   totals: T,
   account: AccountTotalsLike | null | undefined
 ): { totals: T; adjusted: boolean } {
   const accountSpend = Number(account?.spend || 0);
-  const gap = accountSpend - Number(totals.spend || 0);
-  if (!(accountSpend > 0) || gap <= 1 || gap <= 0.005 * accountSpend) {
-    return { totals, adjusted: false };
-  }
-  const spend = accountSpend;
-  const impressions = Math.max(Number(totals.impressions || 0), Number(account?.impressions || 0));
-  const clicks = Math.max(Number(totals.clicks || 0), Number(account?.clicks || 0));
+  const accountImpr = Number(account?.impressions || 0);
+  const accountClicks = Number(account?.clicks || 0);
+  if (!(accountSpend > 0)) return { totals, adjusted: false };
+
+  const spendGap = accountSpend - Number(totals.spend || 0);
+  const imprGap = accountImpr - Number(totals.impressions || 0);
+  const clickGap = accountClicks - Number(totals.clicks || 0);
+  const material =
+    (spendGap > 1 && spendGap > 0.005 * accountSpend) ||
+    (imprGap > 100 && imprGap > 0.01 * accountImpr) ||
+    (clickGap > 20 && clickGap > 0.01 * accountClicks);
+  if (!material) return { totals, adjusted: false };
+
+  const spend = Math.max(Number(totals.spend || 0), accountSpend);
+  const impressions = Math.max(Number(totals.impressions || 0), accountImpr);
+  const clicks = Math.max(Number(totals.clicks || 0), accountClicks);
   return {
     totals: {
       ...totals,
