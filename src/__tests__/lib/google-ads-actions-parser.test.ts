@@ -1,5 +1,6 @@
 import {
   isGoogleAdsEmailAddressClickConversion,
+  isGoogleAdsPhoneOrCallConversion,
   parseGoogleAdsConversions,
 } from '../../lib/google-ads-actions-parser';
 
@@ -117,6 +118,53 @@ describe('Google Ads actions parser', () => {
       'Wysłanie formularza',
     ])('does NOT match "%s"', (name) => {
       expect(isGoogleAdsEmailAddressClickConversion(name)).toBe(false);
+    });
+  });
+
+  describe('phone / call bucket (same actions in English and Polish UI)', () => {
+    it.each([
+      'Calls from ads',
+      'Clicks to call',
+      'Kliknięcie w numer telefonu',
+      'PBM - kliknięcie w numer telefonu',
+      'Połączenia z reklam',
+      'Połączenie z reklamy',
+      'Reklamy typu „kliknij, aby połączyć”',
+      'Kliknięcie w telefon',
+    ])('counts "%s"', (name) => {
+      expect(isGoogleAdsPhoneOrCallConversion(name)).toBe(true);
+    });
+
+    it.each([
+      'Kliknięcie w email',
+      'PBM - kliknięcie w adres e-mail',
+      'PBM - Rezerwacja',
+      'Działania lokalne – wyznaczanie trasy',
+      'Local actions - Other engagements',
+      'PBM - formularz kontaktowy',
+    ])('does not count "%s"', (name) => {
+      expect(isGoogleAdsPhoneOrCallConversion(name)).toBe(false);
+    });
+
+    it('sums Lambert-style Polish call actions like Nickel-style English ones', () => {
+      const lambert = parseGoogleAdsConversions(
+        [
+          { conversion_name: 'PBM - kliknięcie w numer telefonu', conversions: 354 },
+          { conversion_name: 'Połączenia z reklam', conversions: 169 },
+          { conversion_name: 'Reklamy typu „kliknij, aby połączyć”', conversions: 184 },
+        ],
+        'Lambert'
+      );
+      const nickel = parseGoogleAdsConversions(
+        [
+          { conversion_name: 'Kliknięcie w numer telefonu', conversions: 354 },
+          { conversion_name: 'Calls from ads', conversions: 169 },
+          { conversion_name: 'Clicks to call', conversions: 184 },
+        ],
+        'Nickel'
+      );
+      expect(lambert.click_to_call).toBe(707);
+      expect(nickel.click_to_call).toBe(707);
     });
   });
 });

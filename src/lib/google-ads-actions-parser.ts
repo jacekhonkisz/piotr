@@ -32,12 +32,14 @@ export interface ParsedConversionMetrics {
   total_non_form_conversions?: number;
 }
 
-/** Lowercase + strip diacritics so PL/EN conversion action names match reliably. */
+/** Lowercase + strip diacritics (incl. ł) so PL/EN conversion action names match reliably. */
 export function normalizeGoogleAdsConversionLabel(name: string): string {
   return String(name || '')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/\p{M}+/gu, '');
+    .replace(/\p{M}+/gu, '')
+    // „ł” has no combining form, so NFD leaves it as is („połączenia” → „połaczenia”)
+    .replace(/ł/g, 'l');
 }
 
 const normalizeConversionLabel = normalizeGoogleAdsConversionLabel;
@@ -82,9 +84,13 @@ export function isGoogleAdsPhoneOrCallConversion(name: string): boolean {
   const n = normalizeConversionLabel(name);
   if (n.includes('calls from ads')) return true;
   if (n.includes('call from ad')) return true;
-  if (n.includes('polaczenie') && n.includes('reklamy')) return true;
+  // „Połączenie z reklamy” / „Połączenia z reklam” (Polish UI name of Calls from ads)
+  if (n.includes('polaczen') && n.includes('z reklam')) return true;
   if (n.includes('click to call') || n.includes('click-to-call') || n.includes('clicks to call') || n.includes('clicks-to-call')) return true;
-  if (/klikniecie\s+w\s+numer/.test(n) && (n.includes('telefon') || n.includes('phone'))) return true;
+  // „Reklamy typu »kliknij, aby połączyć«” (Polish UI name of Clicks to call)
+  if (n.includes('kliknij') && n.includes('aby polaczyc')) return true;
+  // „Kliknięcie w numer telefonu” and the shorter „Kliknięcie w telefon”
+  if (/klikniecie\s+w\s+(numer\s+)?(telefon|phone)/.test(n)) return true;
   if (n.includes('click on phone number')) return true;
   if (n.includes('phone number click')) return true;
   return false;
