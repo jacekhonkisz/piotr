@@ -125,6 +125,10 @@
       "schedule": "0 1 * * 0"
     },
     {
+      "path": "/api/automated/backfill-client-history",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/api/automated/collect-weekly-summaries",
       "schedule": "0 4 * * 0"
     },

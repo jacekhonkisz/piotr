@@ -528,6 +528,14 @@ export class BackgroundDataCollector {
   }
 
   /**
+   * Public entry for resumable history backfill: collect a slice of weeks
+   * (offsets: 0 = current week) for one client, Meta + Google Ads.
+   */
+  async collectWeekRangeForClient(client: Client, startWeek: number, endWeek: number): Promise<void> {
+    await this.collectWeeklySummaryForClient(client, startWeek, endWeek);
+  }
+
+  /**
    * Collect weekly summary for a specific client
    * ✅ FIXED: Now uses ISO week helpers to ensure all weeks start on Monday
    * @param client Client to collect data for
