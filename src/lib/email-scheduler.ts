@@ -57,6 +57,8 @@ interface SendOverrideOptions {
   reviewRecipientOverride?: string;
   /** Allow re-sending a report for a period that was already sent (manual sends only). */
   allowDuplicate?: boolean;
+  /** Which schedule to send now (a client can have both); defaults to monthly when both are on. */
+  frequency?: 'weekly' | 'monthly';
   /** Which template wording to use; defaults to monthly. */
   reportKind?: 'weekly' | 'monthly';
   /** Label of a weekly period, e.g. "23.11 – 29.11.2026". */
@@ -898,7 +900,8 @@ export class EmailScheduler {
       // Use provided period or calculate default (monthly wins when both are on)
       const entries = getScheduleEntries(client);
       const defaultEntry = entries.find((e) => e.frequency === 'monthly') ?? entries[0];
-      const reportPeriod = period || this.getReportPeriod(client, defaultEntry?.frequency);
+      const requestedFrequency = options?.frequency === 'weekly' || options?.frequency === 'monthly' ? options.frequency : undefined;
+      const reportPeriod = period || this.getReportPeriod(client, requestedFrequency ?? defaultEntry?.frequency);
       if (!reportPeriod) {
         return { success: false, error: 'Could not determine report period' };
       }

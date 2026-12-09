@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Parse request body
-    const { clientId, period, allowDuplicate } = await request.json();
+    const { clientId, period, allowDuplicate, frequency } = await request.json();
 
     if (!clientId) {
       return NextResponse.json({ error: 'Client ID is required' }, { status: 400 });
@@ -64,7 +64,9 @@ export async function POST(request: NextRequest) {
     
     // Send manual report
     const result = await scheduler.sendManualReport(clientId, user.id, period, {
-      allowDuplicate: allowDuplicate === true
+      allowDuplicate: allowDuplicate === true,
+      // A client can have a weekly AND a monthly schedule: the caller says which one to send.
+      frequency: frequency === 'weekly' || frequency === 'monthly' ? frequency : undefined
     });
 
     if (result.success) {
