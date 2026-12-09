@@ -3,9 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { FlexibleEmailService } from '../../../../lib/flexible-email';
 import logger from '../../../../lib/logger';
 import {
-  getBelmontePotentialOfflineValue,
   getMicroConversionsForOfflineModel,
-  isBelmonteClient
 } from '@/lib/offline-reservation-estimate';
 import { googleEmailContactsFromRow, googlePhoneContactsFromRow } from '@/lib/google-ads-contact-metrics';
 import { matchesSecret } from '@/lib/shared-secret';
@@ -222,17 +220,9 @@ export async function POST(request: NextRequest) {
 
         const estimatedOfflineReservations = Math.round(totalMicroConversions * 0.2);
         let avgReservationValue = totalOnlineReservations > 0 ? totalOnlineValue / totalOnlineReservations : 0;
-        if (isBelmonteClient(clientNm) && mResCount > 0) {
-          avgReservationValue = mResValue / mResCount;
-        }
-        const estimatedOfflineValue = isBelmonteClient(clientNm)
-          ? getBelmontePotentialOfflineValue(avgReservationValue, estimatedOfflineReservations)
-          : estimatedOfflineReservations * avgReservationValue;
-        const totalValue = isBelmonteClient(clientNm)
-          ? estimatedOfflineValue + mResValue
-          : totalOnlineValue + estimatedOfflineValue;
-        const mSpendForPct = metaAdsSection?.spend || 0;
-        const spendForFinalPct = isBelmonteClient(clientNm) ? mSpendForPct || totalSpend : totalSpend;
+        const estimatedOfflineValue = estimatedOfflineReservations * avgReservationValue;
+        const totalValue = totalOnlineValue + estimatedOfflineValue;
+        const spendForFinalPct = totalSpend;
         const finalCostPct = totalValue > 0 ? (spendForFinalPct / totalValue) * 100 : 0;
 
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';

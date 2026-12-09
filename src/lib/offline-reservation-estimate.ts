@@ -170,9 +170,5 @@ export function getMicroConversionsForOfflineModel(
   const mEmail = Number(parts.metaEmail) || 0;
   const mPhone = Number(parts.metaPhone) || 0;
 
-  if (isBelmonteClient(clientName)) {
-    // Piotr (Dec 2026): same model as everyone else, Meta only, counted from the pixel.
-    return mEmail + mPhone;
-  }
   return gEmail + gPhone + mEmail + mPhone;
 }

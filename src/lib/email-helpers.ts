@@ -4,7 +4,6 @@
  */
 
 import {
-  getBelmontePotentialOfflineValue,
   getMicroConversionsForOfflineModel,
   isBelmonteClient
 } from './offline-reservation-estimate';
@@ -98,23 +97,16 @@ export function prepareClientMonthlyReportData(
     { metaCampaigns }
   );
 
-  // Calculate 20% offline estimate (Belmonte: same 20% model, Meta only)
+  // Calculate 20% offline estimate (same model for every client)
   const estimatedOfflineReservations = Math.round(totalMicroConversions * 0.2);
 
   let avgReservationValue =
     totalOnlineReservations > 0 ? totalOnlineValue / totalOnlineReservations : 0;
-  if (isBelmonteClient(clientName) && metaReservations > 0) {
-    avgReservationValue = metaValue / metaReservations;
-  }
-  const estimatedOfflineValue = isBelmonteClient(clientName)
-    ? getBelmontePotentialOfflineValue(avgReservationValue, estimatedOfflineReservations)
-    : estimatedOfflineReservations * avgReservationValue;
+  const estimatedOfflineValue = estimatedOfflineReservations * avgReservationValue;
 
   const totalReservations = totalOnlineReservations + estimatedOfflineReservations;
-  const totalValue = isBelmonteClient(clientName)
-    ? estimatedOfflineValue + metaValue
-    : totalOnlineValue + estimatedOfflineValue;
-  const spendForCost = isBelmonteClient(clientName) ? metaSpend || totalSpend : totalSpend;
+  const totalValue = totalOnlineValue + estimatedOfflineValue;
+  const spendForCost = totalSpend;
   const finalCostPercentage = totalValue > 0 ? (spendForCost / totalValue) * 100 : 0;
   
   // Year-over-year comparison (if previous year data available)

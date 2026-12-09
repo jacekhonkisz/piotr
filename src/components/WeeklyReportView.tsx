@@ -9,7 +9,6 @@ import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import { useMetricsConfig } from '../lib/useMetricsConfig';
 import type { MetricSection } from '../lib/default-metrics-config';
 import {
-  getBelmontePotentialOfflineValue,
   getMicroConversionsForOfflineModel,
   isBelmonteClient,
   offlineMicroPartsFromCampaigns,
@@ -796,36 +795,12 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         
         // Calculate derived campaign metrics
         const clientName = clientData?.name ?? '';
-        const metaCampaignsForOffline = campaigns.filter(
-          (c: any) => !c.platform || c.platform === 'meta'
-        );
-        /** Meta slice only — used for Belmonte PBM + Meta-only micro parts (never use Google rows). */
-        const metaMicroParts = offlineMicroPartsFromCampaigns(metaCampaignsForOffline);
 
-        let offlineContactBasis: number;
-        if (isBelmonteClient(clientName)) {
-          offlineContactBasis =
-            platform === 'google'
-              ? 0
-              : getMicroConversionsForOfflineModel(
-                  clientName,
-                  {
-                    googleFormSubmits: 0,
-                    googleEmail: 0,
-                    googlePhone: 0,
-                    metaFormSubmits: 0,
-                    metaEmail: metaMicroParts.metaEmail,
-                    metaPhone: metaMicroParts.metaPhone,
-                  },
-                  { metaCampaigns: metaCampaignsForOffline }
-                );
-        } else {
-          // Must match contact cards above: prefer conversionMetrics, then Google row aliases.
-          offlineContactBasis =
-            getContactMetric(report, campaigns, platform, 'email_contacts') +
-            getContactMetric(report, campaigns, platform, 'click_to_call') +
-            (platform === 'google' ? 0 : getConversionMetric(report, 'ad_calls', campaigns));
-        }
+        // Must match contact cards above: prefer conversionMetrics, then Google row aliases.
+        const offlineContactBasis: number =
+          getContactMetric(report, campaigns, platform, 'email_contacts') +
+          getContactMetric(report, campaigns, platform, 'click_to_call') +
+          (platform === 'google' ? 0 : getConversionMetric(report, 'ad_calls', campaigns));
 
         const emailContacts = getContactMetric(report, campaigns, platform, 'email_contacts');
         const phoneContacts = getContactMetric(report, campaigns, platform, 'click_to_call');
@@ -842,9 +817,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         const onlineConversionValue = getConversionMetric(report, 'total_conversion_value', campaigns);
         const totalReservations = getConversionMetric(report, 'reservations', campaigns);
         const averageConversionValue = totalReservations > 0 ? onlineConversionValue / totalReservations : 0;
-        const potentialOfflineValue = isBelmonteClient(clientName)
-          ? getBelmontePotentialOfflineValue(averageConversionValue, potentialOfflineReservations)
-          : averageConversionValue * potentialOfflineReservations;
+        const potentialOfflineValue = averageConversionValue * potentialOfflineReservations;
         const totalConversionValueWithOffline = onlineConversionValue + potentialOfflineValue;
         const costPercentage = totalConversionValueWithOffline > 0
           ? (campaignTotals.spend / totalConversionValueWithOffline) * 100
@@ -853,14 +826,12 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
           onlineConversionValue || getConversionMetric(report, 'reservation_value', campaigns);
         const reportRoas = campaignTotals.spend > 0 ? valueForRoas / campaignTotals.spend : 0;
         const previousContacts = (effectiveYoYData?.previous?.email_contacts || 0) + (effectiveYoYData?.previous?.click_to_call || 0);
-        const previousOfflineContactBasis = isBelmonteClient(clientName) && platform === 'google' ? 0 : previousContacts;
+        const previousOfflineContactBasis = previousContacts;
         const previousOfflineReservations = Math.round(previousOfflineContactBasis * 0.2);
         const previousOnlineValue = effectiveYoYData?.previous?.total_conversion_value || effectiveYoYData?.previous?.reservation_value || 0;
         const previousReservations = effectiveYoYData?.previous?.reservations || 0;
         const previousAverageConversionValue = previousReservations > 0 ? previousOnlineValue / previousReservations : 0;
-        const previousOfflineValue = isBelmonteClient(clientName)
-          ? getBelmontePotentialOfflineValue(previousAverageConversionValue, previousOfflineReservations)
-          : previousAverageConversionValue * previousOfflineReservations;
+        const previousOfflineValue = previousAverageConversionValue * previousOfflineReservations;
         const previousTotalValueWithOffline = previousOnlineValue + previousOfflineValue;
         const previousCostPercentage =
           previousTotalValueWithOffline > 0 ? ((effectiveYoYData?.previous?.spend || 0) / previousTotalValueWithOffline) * 100 : 0;
