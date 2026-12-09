@@ -605,7 +605,7 @@ export default function AdminCalendarPage() {
 
 
 
-  const sendManualReport = async (clientId: string) => {
+  const sendManualReport = async (clientId: string, allowDuplicate = false): Promise<void> => {
     try {
       const token = await getAuthToken();
       const response = await fetch('/api/admin/send-manual-report', {
@@ -614,11 +614,21 @@ export default function AdminCalendarPage() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ clientId })
+        body: JSON.stringify({ clientId, allowDuplicate })
       });
 
       if (!response.ok) {
-        throw new Error('Failed to send report');
+        const body = await response.json().catch(() => ({}));
+        if (body?.code === 'ALREADY_SENT' && !allowDuplicate) {
+          const where = reviewMode
+            ? `trafi na ${reviewEmail} (tryb weryfikacji jest włączony)`
+            : 'trafi bezpośrednio do klienta (tryb weryfikacji jest wyłączony)';
+          if (window.confirm(`Raport za ten okres został już wysłany.\n\nWysłać ponownie? Raport ${where}.`)) {
+            await sendManualReport(clientId, true);
+          }
+          return;
+        }
+        throw new Error(body?.error || 'Failed to send report');
       }
 
       const modeNote = reviewMode
