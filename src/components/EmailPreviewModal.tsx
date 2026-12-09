@@ -5,7 +5,6 @@ import { X, Eye, FileText, Save } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
 import { getMonthlyOfflineNarrative } from '@/lib/monthly-report-offline-narrative';
 import {
-  getBelmontePotentialOfflineValue,
   getMicroConversionsForOfflineModel,
   isBelmonteClient,
   offlineMicroPartsFromCampaigns
@@ -417,20 +416,9 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
       const totalReservationValue = finalCampaigns.reduce((sum, c) => sum + (c.reservation_value || 0), 0);
       const totalReservations = finalCampaigns.reduce((sum, c) => sum + (c.reservations || 0), 0);
       let averageReservationValue = totalReservations > 0 ? totalReservationValue / totalReservations : 0;
-      const metaOnlineReservationValue = metaRows.reduce((s, c: any) => s + (Number(c.reservation_value) || 0), 0);
-      const metaReservationsCount = metaRows.reduce((s, c: any) => s + (Number(c.reservations) || 0), 0);
-      if (isBelmonteClient(clientName) && metaReservationsCount > 0) {
-        averageReservationValue = metaOnlineReservationValue / metaReservationsCount;
-      }
-      const potentialOfflineValue = isBelmonteClient(clientName)
-        ? getBelmontePotentialOfflineValue(averageReservationValue)
-        : potentialOfflineReservations * averageReservationValue;
-      const totalPotentialValue = isBelmonteClient(clientName)
-        ? potentialOfflineValue + metaOnlineReservationValue
-        : potentialOfflineValue + totalReservationValue;
-      const spendForCost = isBelmonteClient(clientName)
-        ? metaRows.reduce((s, c: any) => s + (Number(c.spend) || 0), 0) || totalSpend
-        : totalSpend;
+      const potentialOfflineValue = potentialOfflineReservations * averageReservationValue;
+      const totalPotentialValue = potentialOfflineValue + totalReservationValue;
+      const spendForCost = totalSpend;
       const costPercentage = totalPotentialValue > 0 ? (spendForCost / totalPotentialValue) * 100 : 0;
 
       // Check if period has ended and try to get real summary from generated report
@@ -607,16 +595,9 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
     );
     const estimatedOfflineReservations = Math.round(totalMicroConversions * 0.2);
     let avgReservationValue = totalOnlineReservations > 0 ? totalOnlineValue / totalOnlineReservations : 0;
-    if (isBelmonteClient(clientName) && metaReservations > 0) {
-      avgReservationValue = metaReservationValue / metaReservations;
-    }
-    const estimatedOfflineValue = isBelmonteClient(clientName)
-      ? getBelmontePotentialOfflineValue(avgReservationValue)
-      : estimatedOfflineReservations * avgReservationValue;
-    const totalValue = isBelmonteClient(clientName)
-      ? estimatedOfflineValue + metaReservationValue
-      : totalOnlineValue + estimatedOfflineValue;
-    const spendForCostPct = isBelmonteClient(clientName) ? metaSpend || totalSpend : totalSpend;
+    const estimatedOfflineValue = estimatedOfflineReservations * avgReservationValue;
+    const totalValue = totalOnlineValue + estimatedOfflineValue;
+    const spendForCostPct = totalSpend;
     const finalCostPercentage = totalValue > 0 ? (spendForCostPct / totalValue) * 100 : 0;
 
     const offlineNarrative = getMonthlyOfflineNarrative(clientName, {

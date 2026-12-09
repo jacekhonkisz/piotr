@@ -6,7 +6,6 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import { authenticateRequest } from '@/lib/auth-middleware';
 import { getPdfBrandLogoDataUrl } from '@/lib/pdf-brand-logo';
 import {
-  getBelmontePotentialOfflineValue,
   getMicroConversionsForOfflineModel,
   isBelmonteClient,
   offlineMicroPartsFromPlatformMetrics,
@@ -353,23 +352,8 @@ function computeOfflinePotentialFromReportData(reportData: ReportData) {
     (reportData.googleData?.metrics.totalReservationValue ?? 0);
   let averageReservationValue =
     totalReservationsCombined > 0 ? totalReservationValueCombined / totalReservationsCombined : 0;
-  if (isBelmonteClient(clientName)) {
-    const tr = metaCampaignsOnly.reduce((s, c) => s + (Number(c.reservations) || 0), 0);
-    const tv = metaCampaignsOnly.reduce((s, c) => s + (Number(c.reservation_value) || 0), 0);
-    if (tr > 0) {
-      averageReservationValue = tv / tr;
-    }
-  }
-  const potentialOfflineValue = isBelmonteClient(clientName)
-    ? getBelmontePotentialOfflineValue(averageReservationValue)
-    : potentialOfflineReservations * averageReservationValue;
-  const metaOnlineReservationValue = metaCampaignsOnly.reduce(
-    (s, c) => s + (Number(c.reservation_value) || 0),
-    0
-  );
-  const totalPotentialValue = isBelmonteClient(clientName)
-    ? potentialOfflineValue + metaOnlineReservationValue
-    : potentialOfflineValue + totalReservationValueCombined;
+  const potentialOfflineValue = potentialOfflineReservations * averageReservationValue;
+  const totalPotentialValue = potentialOfflineValue + totalReservationValueCombined;
   return {
     microTotal,
     potentialOfflineReservations,
