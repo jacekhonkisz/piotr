@@ -123,7 +123,7 @@ export default function EmailSchedulePage() {
     }
   };
 
-  const sendManualReport = async (clientId: string, allowDuplicate = false) => {
+  const sendManualReport = async (clientId: string, frequency: string, allowDuplicate = false) => {
     try {
       setSendingManual(clientId);
       
@@ -133,7 +133,7 @@ export default function EmailSchedulePage() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${await supabase.auth.getSession().then(s => s.data.session?.access_token)}`
         },
-        body: JSON.stringify({ clientId, allowDuplicate })
+        body: JSON.stringify({ clientId, allowDuplicate, frequency })
       });
 
       if (!response.ok) {
@@ -143,7 +143,7 @@ export default function EmailSchedulePage() {
           const again = window.confirm(
             'Raport za ten okres został już wysłany.\n\nWysłać ponownie? Jeśli tryb weryfikacji jest włączony, trafi na adres weryfikacyjny, w przeciwnym razie do klienta.'
           );
-          if (again) await sendManualReport(clientId, true);
+          if (again) await sendManualReport(clientId, frequency, true);
           return;
         }
         throw new Error(body?.error || 'Failed to send manual report');
@@ -452,7 +452,7 @@ export default function EmailSchedulePage() {
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                       <div className="flex space-x-2">
                         <button
-                          onClick={() => sendManualReport(client.id)}
+                          onClick={() => sendManualReport(client.id, client.reporting_frequency)}
                           disabled={sendingManual === client.id || client.reporting_frequency === 'on_demand'}
                           className="inline-flex items-center px-2 py-1 border border-transparent text-xs font-medium rounded text-blue-700 bg-blue-100 hover:bg-blue-200 disabled:opacity-50"
                         >

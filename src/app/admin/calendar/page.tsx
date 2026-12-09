@@ -605,7 +605,7 @@ export default function AdminCalendarPage() {
 
 
 
-  const sendManualReport = async (clientId: string, allowDuplicate = false): Promise<void> => {
+  const sendManualReport = async (clientId: string, frequency: string, allowDuplicate = false): Promise<void> => {
     try {
       const token = await getAuthToken();
       const response = await fetch('/api/admin/send-manual-report', {
@@ -614,7 +614,7 @@ export default function AdminCalendarPage() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ clientId, allowDuplicate })
+        body: JSON.stringify({ clientId, allowDuplicate, frequency })
       });
 
       if (!response.ok) {
@@ -624,7 +624,7 @@ export default function AdminCalendarPage() {
             ? `trafi na ${reviewEmail} (tryb weryfikacji jest włączony)`
             : 'trafi bezpośrednio do klienta (tryb weryfikacji jest wyłączony)';
           if (window.confirm(`Raport za ten okres został już wysłany.\n\nWysłać ponownie? Raport ${where}.`)) {
-            await sendManualReport(clientId, true);
+            await sendManualReport(clientId, frequency, true);
           }
           return;
         }
@@ -1506,7 +1506,7 @@ export default function AdminCalendarPage() {
                         {report.status === 'pending' && (
                           <>
                             <button
-                              onClick={() => sendManualReport(report.client_id)}
+                              onClick={() => sendManualReport(report.client_id, report.frequency)}
                               className="p-2 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors"
                               title="Wyślij teraz"
                             >
