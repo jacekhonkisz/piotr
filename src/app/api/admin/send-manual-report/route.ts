@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Parse request body
-    const { clientId, period } = await request.json();
+    const { clientId, period, allowDuplicate } = await request.json();
 
     if (!clientId) {
       return NextResponse.json({ error: 'Client ID is required' }, { status: 400 });
@@ -63,7 +63,9 @@ export async function POST(request: NextRequest) {
     const scheduler = new EmailScheduler();
     
     // Send manual report
-    const result = await scheduler.sendManualReport(clientId, user.id, period);
+    const result = await scheduler.sendManualReport(clientId, user.id, period, {
+      allowDuplicate: allowDuplicate === true
+    });
 
     if (result.success) {
       return NextResponse.json({
@@ -79,7 +81,9 @@ export async function POST(request: NextRequest) {
     } else {
       return NextResponse.json({
         success: false,
-        error: result.error || 'Failed to send manual report'
+        error: result.error || 'Failed to send manual report',
+        // Lets the admin UI offer "send again" instead of a dead end.
+        code: /already sent/i.test(result.error || '') ? 'ALREADY_SENT' : undefined
       }, { status: 500 });
     }
 

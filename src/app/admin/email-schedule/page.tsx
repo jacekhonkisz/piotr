@@ -123,7 +123,7 @@ export default function EmailSchedulePage() {
     }
   };
 
-  const sendManualReport = async (clientId: string) => {
+  const sendManualReport = async (clientId: string, allowDuplicate = false) => {
     try {
       setSendingManual(clientId);
       
@@ -133,11 +133,20 @@ export default function EmailSchedulePage() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${await supabase.auth.getSession().then(s => s.data.session?.access_token)}`
         },
-        body: JSON.stringify({ clientId })
+        body: JSON.stringify({ clientId, allowDuplicate })
       });
 
       if (!response.ok) {
-        throw new Error('Failed to send manual report');
+        const body = await response.json().catch(() => ({}));
+        if (body?.code === 'ALREADY_SENT' && !allowDuplicate) {
+          setSendingManual(null);
+          const again = window.confirm(
+            'Raport za ten okres został już wysłany.\n\nWysłać ponownie? Jeśli tryb weryfikacji jest włączony, trafi na adres weryfikacyjny, w przeciwnym razie do klienta.'
+          );
+          if (again) await sendManualReport(clientId, true);
+          return;
+        }
+        throw new Error(body?.error || 'Failed to send manual report');
       }
 
       // Reload data to show updated status
