@@ -843,7 +843,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         const totalReservations = getConversionMetric(report, 'reservations', campaigns);
         const averageConversionValue = totalReservations > 0 ? onlineConversionValue / totalReservations : 0;
         const potentialOfflineValue = isBelmonteClient(clientName)
-          ? getBelmontePotentialOfflineValue(averageConversionValue)
+          ? getBelmontePotentialOfflineValue(averageConversionValue, potentialOfflineReservations)
           : averageConversionValue * potentialOfflineReservations;
         const totalConversionValueWithOffline = onlineConversionValue + potentialOfflineValue;
         const costPercentage = totalConversionValueWithOffline > 0
@@ -859,7 +859,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         const previousReservations = effectiveYoYData?.previous?.reservations || 0;
         const previousAverageConversionValue = previousReservations > 0 ? previousOnlineValue / previousReservations : 0;
         const previousOfflineValue = isBelmonteClient(clientName)
-          ? getBelmontePotentialOfflineValue(previousAverageConversionValue)
+          ? getBelmontePotentialOfflineValue(previousAverageConversionValue, previousOfflineReservations)
           : previousAverageConversionValue * previousOfflineReservations;
         const previousTotalValueWithOffline = previousOnlineValue + previousOfflineValue;
         const previousCostPercentage =

@@ -40,9 +40,9 @@ export function getMonthlyOfflineNarrative(
 } {
   if (isBelmonteClient(clientName)) {
     const p1 =
-      `W modelu uzgodnionym dla Belmonte dla Meta Ads uwzględniamy ${fmtInt(p.totalMicroConversions)} mikrokonwersji ` +
-      `(wybrane niestandardowe akcje z eksportu Meta). Szacunkową wartość rezerwacji offline liczymy jako ` +
-      `10 × średnia wartość rezerwacji online z Meta Ads — co daje ok. ${fmtPlnWhole(p.estimatedOfflineValue)} ` +
+      `W modelu dla Belmonte dla Meta Ads uwzględniamy ${fmtInt(p.totalMicroConversions)} mikrokonwersji ` +
+      `(telefony i e-maile ze zdarzeń piksela). Zakładamy, że 20% z nich zakończyło się rezerwacją offline, ` +
+      `liczymy więc ${fmtInt(p.estimatedOfflineReservations)} rezerwacji × średnia wartość rezerwacji online z Meta Ads — co daje ok. ${fmtPlnWhole(p.estimatedOfflineValue)} ` +
       `obok wartości rezerwacji zmierzonych online w Meta (${fmtPlnWhole(p.metaReservationValue)}).`;
     const p2 =
       `Przy sumie wartości online z Meta i powyższym szacunku offline efektywny koszt pozyskania rezerwacji wynosi ok. ` +

@@ -361,7 +361,7 @@ function computeOfflinePotentialFromReportData(reportData: ReportData) {
     }
   }
   const potentialOfflineValue = isBelmonteClient(clientName)
-    ? getBelmontePotentialOfflineValue(averageReservationValue)
+    ? getBelmontePotentialOfflineValue(averageReservationValue, potentialOfflineReservations)
     : potentialOfflineReservations * averageReservationValue;
   const metaOnlineReservationValue = metaCampaignsOnly.reduce(
     (s, c) => s + (Number(c.reservation_value) || 0),

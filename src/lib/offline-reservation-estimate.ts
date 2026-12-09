@@ -19,7 +19,7 @@
  * Override without code deploy: `BELMONTE_OFFLINE_MICRO_ACTION_TYPES` = comma-separated full `action_type` strings.
  *
  * ### Belmonte offline **value** (Piotr model)
- * Uses **10 × average online reservation value**, not `round(20% × micro) × avg`.
+ * Uses the same model as other clients: `round(20% × micro) × avg` (Meta only; zero contacts = zero).
  *
  * All other clients: Google + Meta contact micros (email, phone) per platform — forms excluded.
  */
@@ -66,12 +66,17 @@ export function sumBelmonteOfflineMicroFromMetaCampaigns(campaigns: any[]): numb
 }
 
 /**
- * Potential offline **value** for Belmonte: 10 × average online reservation value (PLN).
- * Aligns with manual audit: ~38k when avg ≈ 3.8k and online value 235k / 60 purchases.
+ * Potential offline **value** for Belmonte: offline reservations (20% of Meta phone + e-mail
+ * contacts) × average online Meta reservation value. Zero contacts give zero offline value.
+ * (Replaced the old flat "10 × average" rule, which added value even with no calls.)
  */
-export function getBelmontePotentialOfflineValue(averageReservationValue: number): number {
+export function getBelmontePotentialOfflineValue(
+  averageReservationValue: number,
+  offlineReservations: number
+): number {
   const avg = Number(averageReservationValue) || 0;
-  return 10 * avg;
+  const n = Number(offlineReservations) || 0;
+  return avg * n;
 }
 
 export type OfflineMicroParts = {
@@ -166,10 +171,7 @@ export function getMicroConversionsForOfflineModel(
   const mPhone = Number(parts.metaPhone) || 0;
 
   if (isBelmonteClient(clientName)) {
-    const fromActions = sumBelmonteOfflineMicroFromMetaCampaigns(options?.metaCampaigns || []);
-    if (fromActions > 0) {
-      return fromActions;
-    }
+    // Piotr (Dec 2026): same model as everyone else, Meta only, counted from the pixel.
     return mEmail + mPhone;
   }
   return gEmail + gPhone + mEmail + mPhone;

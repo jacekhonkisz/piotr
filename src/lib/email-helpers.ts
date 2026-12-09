@@ -98,7 +98,7 @@ export function prepareClientMonthlyReportData(
     { metaCampaigns }
   );
 
-  // Calculate 20% offline estimate (display; Belmonte offline *value* uses 10× avg — see below)
+  // Calculate 20% offline estimate (Belmonte: same 20% model, Meta only)
   const estimatedOfflineReservations = Math.round(totalMicroConversions * 0.2);
 
   let avgReservationValue =
@@ -107,7 +107,7 @@ export function prepareClientMonthlyReportData(
     avgReservationValue = metaValue / metaReservations;
   }
   const estimatedOfflineValue = isBelmonteClient(clientName)
-    ? getBelmontePotentialOfflineValue(avgReservationValue)
+    ? getBelmontePotentialOfflineValue(avgReservationValue, estimatedOfflineReservations)
     : estimatedOfflineReservations * avgReservationValue;
 
   const totalReservations = totalOnlineReservations + estimatedOfflineReservations;

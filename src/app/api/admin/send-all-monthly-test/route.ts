@@ -226,7 +226,7 @@ export async function POST(request: NextRequest) {
           avgReservationValue = mResValue / mResCount;
         }
         const estimatedOfflineValue = isBelmonteClient(clientNm)
-          ? getBelmontePotentialOfflineValue(avgReservationValue)
+          ? getBelmontePotentialOfflineValue(avgReservationValue, estimatedOfflineReservations)
           : estimatedOfflineReservations * avgReservationValue;
         const totalValue = isBelmonteClient(clientNm)
           ? estimatedOfflineValue + mResValue

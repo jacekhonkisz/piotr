@@ -251,7 +251,7 @@ export async function POST(request: NextRequest) {
     const totalReservationValue = combinedCampaigns.reduce((sum, c) => sum + (c.reservation_value || 0), 0);
     const totalReservations = combinedCampaigns.reduce((sum, c) => sum + (c.reservations || 0), 0);
     let averageReservationValue = totalReservations > 0 ? totalReservationValue / totalReservations : 0;
-    // Belmonte offline value uses 10 × avg online reservation; avg must be Meta-only (same as client’s Meta export)
+    // Belmonte offline value = 20% of contacts × avg online reservation; avg must be Meta-only (same as client’s Meta export)
     if (isBelmonteClient(targetClient.name ?? '')) {
       const tr = metaCampaignsOnly.reduce((s, c) => s + (Number(c.reservations) || 0), 0);
       const tv = metaCampaignsOnly.reduce((s, c) => s + (Number(c.reservation_value) || 0), 0);
@@ -260,7 +260,7 @@ export async function POST(request: NextRequest) {
       }
     }
     const potentialOfflineValue = isBelmonteClient(targetClient.name ?? '')
-      ? getBelmontePotentialOfflineValue(averageReservationValue)
+      ? getBelmontePotentialOfflineValue(averageReservationValue, potentialOfflineReservations)
       : potentialOfflineReservations * averageReservationValue;
     const metaOnlineReservationValue = metaCampaignsOnly.reduce(
       (s, c) => s + (Number(c.reservation_value) || 0),

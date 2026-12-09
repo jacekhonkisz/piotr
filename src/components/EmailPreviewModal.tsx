@@ -423,7 +423,7 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
         averageReservationValue = metaOnlineReservationValue / metaReservationsCount;
       }
       const potentialOfflineValue = isBelmonteClient(clientName)
-        ? getBelmontePotentialOfflineValue(averageReservationValue)
+        ? getBelmontePotentialOfflineValue(averageReservationValue, potentialOfflineReservations)
         : potentialOfflineReservations * averageReservationValue;
       const totalPotentialValue = isBelmonteClient(clientName)
         ? potentialOfflineValue + metaOnlineReservationValue
@@ -611,7 +611,7 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
       avgReservationValue = metaReservationValue / metaReservations;
     }
     const estimatedOfflineValue = isBelmonteClient(clientName)
-      ? getBelmontePotentialOfflineValue(avgReservationValue)
+      ? getBelmontePotentialOfflineValue(avgReservationValue, estimatedOfflineReservations)
       : estimatedOfflineReservations * avgReservationValue;
     const totalValue = isBelmonteClient(clientName)
       ? estimatedOfflineValue + metaReservationValue
