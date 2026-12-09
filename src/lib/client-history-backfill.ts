@@ -20,7 +20,9 @@ const supabase = createClient(
 );
 
 export const BACKFILL_LAST_WEEK_OFFSET = 53;
-export const BACKFILL_BATCH_WEEKS = 6;
+export const BACKFILL_BATCH_WEEKS = 3;
+const LOCK_KEY = 'history_backfill_lock';
+const LOCK_TTL_MS = 290_000;
 const MARKER_PREFIX = 'history_backfill:';
 
 export interface BackfillMarker {
@@ -116,6 +118,17 @@ export async function runHistoryBackfill(budgetMs = 230_000): Promise<BackfillRu
   const started = Date.now();
   const result: BackfillRunResult = { queued: 0, batches: [], errors: [], remaining: 0 };
 
+  // Overlapping runs would fight over the same API quotas: skip while another is fresh.
+  const { data: lock } = await supabase.from('settings').select('value').eq('key', LOCK_KEY).maybeSingle();
+  if (lock?.value && Date.now() - Number(lock.value) < LOCK_TTL_MS) {
+    result.errors.push('skipped: another backfill run is in progress');
+    return result;
+  }
+  await supabase.from('settings').upsert(
+    { key: LOCK_KEY, value: String(Date.now()), description: 'Lock for the history backfill cron', updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
+
   result.queued = await discoverClientsNeedingBackfill();
 
   const { data: rows } = await supabase
@@ -140,7 +153,7 @@ export async function runHistoryBackfill(budgetMs = 230_000): Promise<BackfillRu
     }
 
     // A batch of Google weeks can take a few minutes: only start one with time left.
-    while (!marker.done && Date.now() - started < budgetMs - 90_000) {
+    while (!marker.done && Date.now() - started < budgetMs - 120_000) {
       const start = marker.next;
       const end = Math.min(start + BACKFILL_BATCH_WEEKS - 1, BACKFILL_LAST_WEEK_OFFSET);
       try {
@@ -158,7 +171,7 @@ export async function runHistoryBackfill(budgetMs = 230_000): Promise<BackfillRu
         break; // retry the same slice on the next run
       }
     }
-    if (Date.now() - started >= budgetMs - 90_000) break;
+    if (Date.now() - started >= budgetMs - 120_000) break;
   }
 
   const { data: after } = await supabase.from('settings').select('value').like('key', `${MARKER_PREFIX}%`);
@@ -166,5 +179,9 @@ export async function runHistoryBackfill(budgetMs = 230_000): Promise<BackfillRu
     const m = parseMarker(r.value);
     return m && !m.done;
   }).length;
+  await supabase.from('settings').upsert(
+    { key: LOCK_KEY, value: '0', description: 'Lock for the history backfill cron', updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
   return result;
 }
