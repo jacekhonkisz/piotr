@@ -176,8 +176,11 @@ async function runHistoricalPhase(job: ClientInitJob): Promise<void> {
     }, job);
 
     await runStep(job.steps.historicalWeekly, async () => {
-      await collector.collectWeeklySummariesForSingleClient(job.clientId);
-      return 'last 53 weeks';
+      // 53 weeks of Meta + Google exceed a serverless function's time limit, so the
+      // weeks are collected in resumable batches by /api/automated/backfill-client-history.
+      const { queueHistoryBackfill } = await import('./client-history-backfill');
+      await queueHistoryBackfill(job.clientId);
+      return 'queued: collected in batches by the backfill cron (last 53 weeks)';
     }, job);
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Unknown error';

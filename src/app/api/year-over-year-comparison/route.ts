@@ -190,6 +190,32 @@ async function fetchPartialRangeMetrics(
   }
 }
 
+function metricsToCurrentShape(m: any) {
+  return {
+    totalSpend: m.spend,
+    totalImpressions: m.impressions,
+    totalClicks: m.clicks,
+    totalBookingStep1: m.booking_step_1,
+    totalBookingStep2: m.booking_step_2,
+    totalBookingStep3: m.booking_step_3,
+    totalReservations: m.reservations,
+    totalReservationValue: m.reservation_value,
+    emailContacts: m.email_contacts,
+    phoneContacts: m.click_to_call,
+    totalConversionValue: m.total_conversion_value,
+    roas: m.roas,
+    costPerReservation: m.cost_per_reservation,
+  };
+}
+
+/** One retry: a transient API/rate-limit failure must not turn into "-99%" on screen. */
+async function withRetry<T>(fn: () => Promise<T | null>): Promise<T | null> {
+  const first = await fn();
+  if (first) return first;
+  await new Promise((r) => setTimeout(r, 1500));
+  return fn();
+}
+
 export async function POST(request: NextRequest) {
   try {
     const { clientId, dateRange, platform } = await request.json();
@@ -289,7 +315,7 @@ export async function POST(request: NextRequest) {
           ? `${request.nextUrl.protocol}//${request.nextUrl.host}`
           : 'http://localhost:3000';
 
-      if (platform === 'google_ads' || platform === 'google') {
+      if ((platform === 'google_ads' || platform === 'google') && !isWeekly) {
         try {
           const { getGoogleAdsSmartCacheData } = await import(
             '../../../lib/google-ads-smart-cache-helper'
@@ -379,6 +405,20 @@ export async function POST(request: NextRequest) {
           console.error(`❌ [${requestId}] Meta live fetch error:`, fetchError);
         }
       }
+      if (!currentData) {
+        const todayStr = formatUTCDate(new Date());
+        const liveEnd = dateRange.end < todayStr ? dateRange.end : todayStr;
+        const live = await withRetry(() =>
+          fetchPartialRangeMetrics(
+            clientId,
+            dbPlatform,
+            { start: dateRange.start, end: liveEnd },
+            authHeader.replace(/^Bearer\s+/i, ''),
+            requestId
+          )
+        );
+        if (live) currentData = metricsToCurrentShape(live);
+      }
     } else {
       // Historical period: use campaign_summaries (same source as previous year data)
       console.log(
@@ -411,6 +451,19 @@ export async function POST(request: NextRequest) {
           roas: summaryMetrics.roas,
           costPerReservation: summaryMetrics.cost_per_reservation,
         };
+      } else {
+        // No stored summary (new client, or not collected yet): ask the API for the
+        // exact range instead of showing zeros, which rendered as "-99%".
+        const live = await withRetry(() =>
+          fetchPartialRangeMetrics(
+            clientId,
+            dbPlatform,
+            { start: dateRange.start, end: dateRange.end },
+            authHeader.replace(/^Bearer\s+/i, ''),
+            requestId
+          )
+        );
+        if (live) currentData = metricsToCurrentShape(live);
       }
     }
 
@@ -442,7 +495,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const previousMetrics = rangeIsWholePeriods(prevDateRange.start, prevDateRange.end)
+    let previousMetrics = rangeIsWholePeriods(prevDateRange.start, prevDateRange.end)
       ? await fetchSummaryData(
           clientId,
           dbPlatform,
@@ -452,13 +505,28 @@ export async function POST(request: NextRequest) {
           requestId,
           'Previous year'
         )
-      : await fetchPartialRangeMetrics(
+      : await withRetry(() =>
+          fetchPartialRangeMetrics(
+            clientId,
+            dbPlatform,
+            prevDateRange,
+            authHeader.replace(/^Bearer\s+/i, ''),
+            requestId
+          )
+        );
+
+    if (!previousMetrics && rangeIsWholePeriods(prevDateRange.start, prevDateRange.end)) {
+      // Whole-period summary missing for last year: fall back to the API for that range.
+      previousMetrics = await withRetry(() =>
+        fetchPartialRangeMetrics(
           clientId,
           dbPlatform,
           prevDateRange,
           authHeader.replace(/^Bearer\s+/i, ''),
           requestId
-        );
+        )
+      );
+    }
 
     const previousData = previousMetrics || {
       spend: 0,
