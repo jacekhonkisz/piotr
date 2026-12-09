@@ -165,6 +165,11 @@ export async function runHistoryBackfill(budgetMs = 230_000): Promise<BackfillRu
           updatedAt: new Date().toISOString(),
         };
         await writeMarker(item.clientId, marker);
+        // Keep the lock fresh so a long (manual) run is not overlapped by the cron.
+        await supabase.from('settings').upsert(
+          { key: LOCK_KEY, value: String(Date.now()), description: 'Lock for the history backfill cron', updated_at: new Date().toISOString() },
+          { onConflict: 'key' }
+        );
         result.batches.push({ client: client.name, weeks: `${start}-${end}`, done: marker.done });
       } catch (e: any) {
         result.errors.push(`${client.name} weeks ${start}-${end}: ${e?.message || e}`);
