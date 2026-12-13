@@ -550,9 +550,9 @@ export class BackgroundDataCollector {
     const weeksToCollect = [];
 
     // ✅ FIX: Use getLastNWeeks helper to get properly aligned ISO weeks
-    const includeCurrentWeek = startWeek === 0;
-    const totalWeeksNeeded = endWeek - startWeek + 1;
-    const allWeekMondays = getLastNWeeks(totalWeeksNeeded, includeCurrentWeek);
+    // Offsets: 0 = current week, 1 = last completed week, ... Honour startWeek: it used to be
+    // ignored (always the most recent N weeks), so batches > 0 re-collected the same weeks.
+    const allWeekMondays = getLastNWeeks(endWeek, true).slice(startWeek);
     
     logger.info(`✅ Generated ${allWeekMondays.length} ISO weeks (all start on Monday)`);
 
@@ -571,7 +571,8 @@ export class BackgroundDataCollector {
       }
       
       // Check if this is current week or completed week
-      const isCurrent = i === 0 && includeCurrentWeek;
+      const weekOffset = startWeek + i;
+      const isCurrent = weekOffset === 0;
       // Only finished weeks are written to campaign_summaries. A running week
       // is served from the weekly smart cache and archived once it ends;
       // storing it here froze a partial week as final (Belmonte 23–29.11.2026).
@@ -584,13 +585,13 @@ export class BackgroundDataCollector {
       weeksToCollect.push({
         startDate: formatDateISO(weekMonday),
         endDate: formatDateISO(weekSunday),
-        weekNumber: i,
+        weekNumber: weekOffset,
         isComplete: isComplete,
         isCurrent: isCurrent
       });
       
       const weekType = isCurrent ? 'CURRENT' : isComplete ? 'COMPLETED' : 'FUTURE';
-      logger.info(`📅 Week ${i}: ${formatDateISO(weekMonday)} to ${formatDateISO(weekSunday)} (${weekType})`);
+      logger.info(`📅 Week ${weekOffset}: ${formatDateISO(weekMonday)} to ${formatDateISO(weekSunday)} (${weekType})`);
     }
 
     logger.info(`📅 Will collect ${weeksToCollect.length} ISO-standard weeks (all start on Monday)`)
@@ -803,9 +804,7 @@ export class BackgroundDataCollector {
       isCurrent: boolean;
     }> = [];
 
-    const includeCurrentWeek = startWeek === 0;
-    const totalWeeksNeeded = endWeek - startWeek + 1;
-    const allWeekMondays = getLastNWeeks(totalWeeksNeeded, includeCurrentWeek);
+    const allWeekMondays = getLastNWeeks(endWeek, true).slice(startWeek);
 
     for (let i = 0; i < allWeekMondays.length; i++) {
       const weekMonday = allWeekMondays[i];
@@ -819,7 +818,7 @@ export class BackgroundDataCollector {
         continue;
       }
 
-      const isCurrent = i === 0 && includeCurrentWeek;
+      const isCurrent = startWeek + i === 0;
       // Only finished weeks are written to campaign_summaries. A running week
       // is served from the weekly smart cache and archived once it ends;
       // storing it here froze a partial week as final (Belmonte 23–29.11.2026).
@@ -832,7 +831,7 @@ export class BackgroundDataCollector {
       weeksToCollect.push({
         startDate: formatDateISO(weekMonday),
         endDate: formatDateISO(weekSunday),
-        weekNumber: i,
+        weekNumber: startWeek + i,
         isComplete,
         isCurrent,
       });
