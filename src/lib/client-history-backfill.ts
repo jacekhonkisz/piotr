@@ -188,5 +188,66 @@ export async function runHistoryBackfill(budgetMs = 230_000): Promise<BackfillRu
     { key: LOCK_KEY, value: '0', description: 'Lock for the history backfill cron', updated_at: new Date().toISOString() },
     { onConflict: 'key' }
   );
+
+  if (result.remaining === 0) {
+    try {
+      await notifyBackfillFinished();
+    } catch (e: any) {
+      result.errors.push(`notify failed: ${e?.message || e}`);
+    }
+  }
   return result;
+}
+
+const NOTIFIED_KEY = 'history_backfill_notified';
+
+/**
+ * Mails the admin once the queue is empty, listing the clients that finished
+ * since the previous notification. Does nothing when no client finished since.
+ */
+async function notifyBackfillFinished(): Promise<void> {
+  const { data: last } = await supabase.from('settings').select('value').eq('key', NOTIFIED_KEY).maybeSingle();
+  const since = last?.value || '1970-01-01T00:00:00.000Z';
+
+  const { data: rows } = await supabase.from('settings').select('key, value').like('key', `${MARKER_PREFIX}%`);
+  const finished = (rows || [])
+    .map((r) => ({ clientId: r.key.slice(MARKER_PREFIX.length), marker: parseMarker(r.value) }))
+    .filter((r) => r.marker?.done && r.marker.updatedAt > since);
+  if (finished.length === 0) return;
+
+  const { data: clients } = await supabase.from('clients').select('id, name').in('id', finished.map((f) => f.clientId));
+  const names = new Map((clients || []).map((c) => [c.id, c.name as string]));
+
+  const lines: string[] = [];
+  for (const f of finished) {
+    const { data: weekly } = await supabase
+      .from('campaign_summaries')
+      .select('platform')
+      .eq('client_id', f.clientId)
+      .eq('summary_type', 'weekly');
+    const meta = (weekly || []).filter((w) => w.platform === 'meta').length;
+    const google = (weekly || []).filter((w) => w.platform === 'google').length;
+    lines.push(`${names.get(f.clientId) || f.clientId}: Meta ${meta} tyg., Google ${google} tyg.`);
+  }
+
+  const { default: FlexibleEmailService } = await import('./flexible-email');
+  const { EMAIL_CONFIG } = await import('./email-config');
+  const to = EMAIL_CONFIG.ADMIN_PREVIEW_CC;
+  const body = `Zbieranie historii tygodniowej zakończone dla ${finished.length} klientów:\n\n${lines.join('\n')}\n\nKolejka jest pusta.`;
+  const html = `<p>Zbieranie historii tygodniowej zakończone dla <b>${finished.length}</b> klientów:</p><ul>${lines
+    .map((l) => `<li>${l}</li>`)
+    .join('')}</ul><p>Kolejka jest pusta.</p>`;
+
+  const res = await FlexibleEmailService.getInstance().sendEmail({
+    to,
+    subject: `Historia klientów zebrana (${finished.length})`,
+    html,
+    text: body,
+  });
+  if (!res.success) throw new Error(res.error || 'email not sent');
+
+  await supabase.from('settings').upsert(
+    { key: NOTIFIED_KEY, value: new Date().toISOString(), description: 'Last history backfill completion mail', updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
 }
