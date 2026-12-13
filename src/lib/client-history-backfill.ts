@@ -19,7 +19,7 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
-export const BACKFILL_LAST_WEEK_OFFSET = 53;
+export const BACKFILL_LAST_WEEK_OFFSET = 54;
 export const BACKFILL_BATCH_WEEKS = 3;
 const LOCK_KEY = 'history_backfill_lock';
 const LOCK_TTL_MS = 290_000;
