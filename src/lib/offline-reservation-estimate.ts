@@ -1,27 +1,16 @@
 /**
  * Offline reservation estimate (20% rule) — single place for business logic.
  *
- * ## Default (all clients except Belmonte)
- * Micro total = Google + Meta: **phone clicks + email clicks only** (form submits / booking_step_1 are excluded).
+ * Micro total = Google + Meta **phone + e-mail contacts** (form submits / booking_step_1 excluded):
+ * - Google phone = `click_to_call` (already includes calls from call assets).
+ * - Meta phone = `click_to_call` (website phone-number clicks, PBM pixel event)
+ *   **+ `ad_calls`** (calls from Meta call ads / call buttons). Both are phone contacts the
+ *   client asked to measure; they are different interactions, so adding them does not double count.
+ * Potential offline value = round(20% × micro) × average online reservation value
+ * (zero contacts give zero offline value).
  *
- * ## Belmonte-only exception (matched by client **name** `/belmonte/i`)
- * **Google Ads** micro-conversions are **not** included. Meta-only.
- *
- * ### Source of truth (Meta Ads Manager campaign export)
- * Offline micro pool = **sum of the two “PBM” custom conversion columns** (spreadsheet cols I + K),
- * i.e. specific `offsite_conversion.custom.<pixel_event_id>` rows in Insights `actions[]` — **not**
- * `booking_step_1` (omni_search volume), **not** combined Google+Meta.
- *
- * Default pair (Belmonte account; verify in Events Manager / export):
- * - Col I–style: `offsite_conversion.custom.627242345844289`
- * - Col K–style: `offsite_conversion.custom.543726880630162` (sum matched 5 vs export in audit)
- *
- * Override without code deploy: `BELMONTE_OFFLINE_MICRO_ACTION_TYPES` = comma-separated full `action_type` strings.
- *
- * ### Belmonte offline **value** (Piotr model)
- * Uses the same model as other clients: `round(20% × micro) × avg` (Meta only; zero contacts = zero).
- *
- * All other clients: Google + Meta contact micros (email, phone) per platform — forms excluded.
+ * `sumBelmonteOfflineMicroFromMetaCampaigns` is a legacy helper kept for audits; the
+ * report paths no longer use custom conversions (client decision, Dec 2026).
  */
 export function isBelmonteClient(clientName: string): boolean {
   return /belmonte/i.test((clientName || '').trim());
@@ -94,7 +83,14 @@ export type PlatformConversionMetrics = {
   booking_step_1?: number;
   email_contacts?: number;
   click_to_call?: number;
+  /** Meta only: calls placed from the ad itself. Ignored for Google. */
+  ad_calls?: number;
 };
+
+/** Meta phone contacts for the offline model: website phone clicks + calls from ads. */
+export function metaPhoneContactsForOffline(clickToCall?: number | null, adCalls?: number | null): number {
+  return (Number(clickToCall) || 0) + (Number(adCalls) || 0);
+}
 
 /**
  * Build micro parts from per-platform conversion metrics (same shape as StandardizedDataFetcher).
@@ -112,7 +108,7 @@ export function offlineMicroPartsFromPlatformMetrics(
     googlePhone: Number(g.click_to_call) || 0,
     metaFormSubmits: 0,
     metaEmail: Number(m.email_contacts) || 0,
-    metaPhone: Number(m.click_to_call) || 0
+    metaPhone: metaPhoneContactsForOffline(m.click_to_call, m.ad_calls)
   };
 }
 
@@ -128,18 +124,20 @@ export function offlineMicroPartsFromCampaigns(campaigns: any[]): OfflineMicroPa
     return p !== 'google' && p !== 'meta';
   });
 
-  const sumRows = (rows: any[]) =>
+  const sumRows = (rows: any[], withAdCalls: boolean) =>
     rows.reduce(
       (acc, c) => ({
         email: acc.email + (Number(c.email_contacts) || 0),
-        phone: acc.phone + (Number(c.click_to_call) || 0)
+        phone:
+          acc.phone +
+          (withAdCalls ? metaPhoneContactsForOffline(c.click_to_call, c.ad_calls) : Number(c.click_to_call) || 0)
       }),
       { email: 0, phone: 0 }
     );
 
-  const g = sumRows(google);
-  const m = sumRows(meta);
-  const o = sumRows(other);
+  const g = sumRows(google, false);
+  const m = sumRows(meta, true);
+  const o = sumRows(other, true);
 
   return {
     googleFormSubmits: 0,

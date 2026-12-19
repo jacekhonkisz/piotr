@@ -900,7 +900,11 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         const valueForRoas =
           onlineConversionValue || getConversionMetric(report, 'reservation_value', campaigns);
         const reportRoas = campaignTotals.spend > 0 ? valueForRoas / campaignTotals.spend : 0;
-        const previousContacts = (effectiveYoYData?.previous?.email_contacts || 0) + (effectiveYoYData?.previous?.click_to_call || 0);
+        // Same basis as the current period: e-mail + phone clicks (+ calls from Meta ads).
+        const previousContacts =
+          (effectiveYoYData?.previous?.email_contacts || 0) +
+          (effectiveYoYData?.previous?.click_to_call || 0) +
+          (platform === 'google' ? 0 : effectiveYoYData?.previous?.ad_calls || 0);
         const previousOfflineContactBasis = previousContacts;
         const previousOfflineReservations = Math.round(previousOfflineContactBasis * 0.2);
         const previousOnlineValue = effectiveYoYData?.previous?.total_conversion_value || effectiveYoYData?.previous?.reservation_value || 0;
@@ -1143,7 +1147,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                         {comparisonText(
                           effectiveYoYData?.changes?.total_contacts,
                           totalContacts,
-                          effectiveYoYData?.previous?.total_contacts
+                          effectiveYoYData?.previous?.total_contacts ?? undefined
                         )}
                         {showEmailContacts && showPhoneContacts && (
                           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1179,6 +1183,11 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                         <div className="rounded-lg bg-slate-50 p-2.5">
                           <p className="text-xs text-slate-500">{metricLabel('contact', 'ad_calls', 'Połączenia z reklam')}</p>
                           <p className="mt-0.5 text-lg font-semibold tabular-nums text-slate-950">{formatContactCount(adCalls)}</p>
+                          {comparisonText(
+                            effectiveYoYData?.changes?.ad_calls,
+                            adCalls,
+                            effectiveYoYData?.previous?.ad_calls ?? undefined
+                          )}
                         </div>
                       )}
                     </div>

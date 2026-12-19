@@ -67,71 +67,38 @@ export function isPixelEmailClickEvent(actionType: string): boolean {
   return /klikn\w*\s+(w\s+)?(adres\w*\s+)?e-?mail/.test(n) || /email\s*click|click\w*\s+(on\s+)?e-?mail/.test(n);
 }
 
-const META_PHONE_EVENT_PRIORITY = [
-  // Matches Ads Manager's placed-call result used by Pinea/Arche. The broader
-  // call_confirm counters include confirmations that never became a call.
-  'click_to_call_native_call_placed',
-  'click_to_call_call_confirm',
-  'call_confirm_grouped',
-  'phone_number_clicks',
-  'click_to_call_native_20s_call_connect',
-] as const;
-
 /**
- * Select one canonical Meta phone action. Meta can expose the same interaction
- * under several click_to_call_* action types, so summing those types inflates
- * the number shown in Ads Manager.
+ * Calls from Meta call ads / call buttons (`ad_calls`) = "Calls placed"
+ * (`click_to_call_native_call_placed`, Ads Action Stats reference: "Calls Placed").
+ *
+ * Deliberately NO fallback to other click_to_call_* types — they are different metrics:
+ * - `click_to_call_call_confirm` / `call_confirm_grouped`: "Estimated Call Confirmation
+ *   Clicks" (Ads Manager: "Szacunkowa liczba kliknięć potwierdzających połączenie"),
+ *   a tap in the confirmation dialog, always >= placed calls.
+ * - `click_to_call_native_20s_call_connect` / `_60s_`: connected calls of 20s / 60s+,
+ *   a subset of placed calls.
+ * Meta omits zero-valued actions, so "placed missing, confirm present" means 0 placed
+ * calls. The old fallback reported confirmations as calls in such periods (Dec 2025 –
+ * Dec 2026: 9 account-months across 8 clients). Placed calls are reported for every
+ * PBM account (Poland), audited 2026-12-19.
  */
+export const META_AD_CALLS_ACTION_TYPE = 'click_to_call_native_call_placed';
+
+/** Calls placed from the ad (never summed with or replaced by other call subtypes). */
 export function selectMetaPhoneClicks(
   actionMap: ReadonlyMap<string, number>,
-  forcePBMOnly: boolean = false,
+  _forcePBMOnly: boolean = false,
   configuredActionTypes?: string[]
 ): number {
   if (configuredActionTypes?.length) {
     return selectFirstMappedActionValue(actionMap, configuredActionTypes);
   }
-
-  for (const actionType of META_PHONE_EVENT_PRIORITY) {
-    if (actionMap.has(actionType)) {
-      return actionMap.get(actionType) || 0;
-    }
-  }
-
-  // Some accounts expose a newer click_to_call subtype. Use one deterministic
-  // fallback only; never add multiple representations of the same interaction.
-  const fallback = Array.from(actionMap.entries())
-    .filter(([actionType]) =>
-      actionType.startsWith('click_to_call_') && !actionType.includes('offsite_conversion')
-    )
-    .sort(([left], [right]) => left.localeCompare(right))[0];
-
-  return fallback?.[1] || 0;
+  return actionMap.get(META_AD_CALLS_ACTION_TYPE) || 0;
 }
 
-/**
- * Pick ONE phone action type for a whole account. Ads Manager reports a single
- * phone metric per account; letting each campaign fall back to a different
- * click_to_call_* subtype mixes metrics and inflates the account total
- * (e.g. Arche Nałęczów: 6+5 placed calls + 1 call_confirm from a campaign
- * without placed calls = 12 instead of 11).
- */
-export function selectAccountMetaPhoneActionType(campaigns: any[]): string | null {
-  const present = new Set<string>();
-  for (const campaign of campaigns || []) {
-    for (const action of campaign?.actions || []) {
-      present.add(String(action?.action_type || '').toLowerCase());
-    }
-  }
-
-  for (const actionType of META_PHONE_EVENT_PRIORITY) {
-    if (present.has(actionType)) return actionType;
-  }
-
-  const fallback = Array.from(present)
-    .filter((t) => t.startsWith('click_to_call_') && !t.includes('offsite_conversion'))
-    .sort((left, right) => left.localeCompare(right))[0];
-
-  return fallback || null;
+/** Kept for callers that select the type once per account: always the placed-calls type. */
+export function selectAccountMetaPhoneActionType(_campaigns: any[]): string | null {
+  return META_AD_CALLS_ACTION_TYPE;
 }
 
 function buildInsightActionMap(entries: any[] = []): Map<string, number> {

@@ -44,6 +44,28 @@ const calculateChange = (current: number, previous: number): number => {
   return ((current - previous) / previous) * 100;
 };
 
+/**
+ * Meta calls from ads (`ad_calls`) have been stored separately since this deploy
+ * (migration 20261207_ad_calls.sql, column default 0). A row written before it
+ * holds 0 because the value was never collected, not because there were no calls:
+ * report it as missing (null) so no comparison is drawn against a fake zero.
+ */
+const AD_CALLS_COLLECTED_SINCE = '2026-12-07T12:33:45Z';
+
+function adCallsFromSummary(summary: any): number | null {
+  const updated = summary?.last_updated || summary?.updated_at || summary?.created_at;
+  if (!updated || String(updated) < AD_CALLS_COLLECTED_SINCE) return null;
+  const v = Number(summary?.ad_calls);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** % change that stays hidden (-999) when either side is missing data. */
+const calculateChangeOrMissing = (current: number | null, previous: number | null): number =>
+  current === null || previous === null ? -999 : calculateChange(current, previous);
+
+const sumContacts = (email: number, phone: number, adCalls: number | null): number | null =>
+  adCalls === null ? null : email + phone + adCalls;
+
 function extractSummaryMetrics(summary: any) {
   const spend = summary.total_spend || 0;
   const reservations = summary.reservations || 0;
@@ -57,6 +79,7 @@ function extractSummaryMetrics(summary: any) {
     clicks: summary.total_clicks || 0,
     email_contacts: emailContacts,
     click_to_call: phoneContacts,
+    ad_calls: adCallsFromSummary(summary),
     booking_step_1: summary.booking_step_1 || 0,
     booking_step_2: summary.booking_step_2 || 0,
     booking_step_3: summary.booking_step_3 || 0,
@@ -180,6 +203,7 @@ async function fetchPartialRangeMetrics(
       reservation_value: reservationValue,
       email_contacts: conv.email_contacts || 0,
       click_to_call: conv.click_to_call || 0,
+      ad_calls: Number.isFinite(Number(conv.ad_calls)) ? Number(conv.ad_calls) : null,
       total_conversion_value: totalConversionValue,
       roas: spend > 0 ? totalConversionValue / spend : 0,
       cost_per_reservation: reservations > 0 ? spend / reservations : 0,
@@ -202,6 +226,7 @@ function metricsToCurrentShape(m: any) {
     totalReservationValue: m.reservation_value,
     emailContacts: m.email_contacts,
     phoneContacts: m.click_to_call,
+    adCalls: m.ad_calls ?? null,
     totalConversionValue: m.total_conversion_value,
     roas: m.roas,
     costPerReservation: m.cost_per_reservation,
@@ -339,6 +364,7 @@ export async function POST(request: NextRequest) {
                 smartCacheResult.data.conversionMetrics.email_contacts || 0;
               currentData.phoneContacts =
                 smartCacheResult.data.conversionMetrics.click_to_call || 0;
+              currentData.adCalls = smartCacheResult.data.conversionMetrics.ad_calls ?? null;
               currentData.totalConversionValue =
                 smartCacheResult.data.conversionMetrics.total_conversion_value ||
                 smartCacheResult.data.conversionMetrics.conversion_value ||
@@ -389,6 +415,7 @@ export async function POST(request: NextRequest) {
                   data.data.conversionMetrics.email_contacts || 0;
                 currentData.phoneContacts =
                   data.data.conversionMetrics.click_to_call || 0;
+                currentData.adCalls = data.data.conversionMetrics.ad_calls ?? null;
                 currentData.totalConversionValue =
                   data.data.conversionMetrics.total_conversion_value ||
                   data.data.conversionMetrics.conversion_value ||
@@ -447,6 +474,7 @@ export async function POST(request: NextRequest) {
           totalReservationValue: summaryMetrics.reservation_value,
           emailContacts: summaryMetrics.email_contacts,
           phoneContacts: summaryMetrics.click_to_call,
+          adCalls: summaryMetrics.ad_calls,
           totalConversionValue: summaryMetrics.total_conversion_value,
           roas: summaryMetrics.roas,
           costPerReservation: summaryMetrics.cost_per_reservation,
@@ -539,10 +567,24 @@ export async function POST(request: NextRequest) {
       reservation_value: 0,
       email_contacts: 0,
       click_to_call: 0,
+      ad_calls: null as number | null,
       total_conversion_value: 0,
       roas: 0,
       cost_per_reservation: 0,
     };
+
+    // Calls from ads exist only on Meta; Google's click_to_call already includes call assets.
+    const isMetaPlatform = !(platform === 'google_ads' || platform === 'google');
+    const currentAdCalls: number | null = isMetaPlatform
+      ? (Number.isFinite(Number(currentData?.adCalls)) ? Number(currentData.adCalls) : null)
+      : 0;
+    const previousAdCalls: number | null = isMetaPlatform ? (previousData.ad_calls ?? null) : 0;
+    const currentTotalContacts = sumContacts(
+      currentData?.emailContacts || 0, currentData?.phoneContacts || 0, currentAdCalls
+    );
+    const previousTotalContacts = sumContacts(
+      previousData.email_contacts, previousData.click_to_call, previousAdCalls
+    );
 
     // ===== CALCULATE CHANGES =====
     const changes = {
@@ -571,10 +613,8 @@ export async function POST(request: NextRequest) {
       ),
       email_contacts: calculateChange(currentData?.emailContacts || 0, previousData.email_contacts),
       click_to_call: calculateChange(currentData?.phoneContacts || 0, previousData.click_to_call),
-      total_contacts: calculateChange(
-        (currentData?.emailContacts || 0) + (currentData?.phoneContacts || 0),
-        previousData.email_contacts + previousData.click_to_call
-      ),
+      ad_calls: calculateChangeOrMissing(currentAdCalls, previousAdCalls),
+      total_contacts: calculateChangeOrMissing(currentTotalContacts, previousTotalContacts),
       total_conversion_value: calculateChange(
         currentData?.totalConversionValue || currentData?.totalReservationValue || 0,
         previousData.total_conversion_value || previousData.reservation_value
@@ -598,7 +638,8 @@ export async function POST(request: NextRequest) {
         reservation_value: currentData?.totalReservationValue || 0,
         email_contacts: currentData?.emailContacts || 0,
         click_to_call: currentData?.phoneContacts || 0,
-        total_contacts: (currentData?.emailContacts || 0) + (currentData?.phoneContacts || 0),
+        ad_calls: currentAdCalls,
+        total_contacts: currentTotalContacts,
         total_conversion_value: currentData?.totalConversionValue || currentData?.totalReservationValue || 0,
         roas: currentData?.roas || 0,
         cost_per_reservation: currentData?.costPerReservation || 0,
@@ -614,7 +655,8 @@ export async function POST(request: NextRequest) {
         reservation_value: previousData.reservation_value,
         email_contacts: previousData.email_contacts,
         click_to_call: previousData.click_to_call,
-        total_contacts: previousData.email_contacts + previousData.click_to_call,
+        ad_calls: previousAdCalls,
+        total_contacts: previousTotalContacts,
         total_conversion_value: previousData.total_conversion_value || previousData.reservation_value,
         roas: previousData.roas,
         cost_per_reservation: previousData.cost_per_reservation,
@@ -630,6 +672,7 @@ export async function POST(request: NextRequest) {
         reservation_value: changes.reservation_value || 0,
         email_contacts: changes.email_contacts || 0,
         click_to_call: changes.click_to_call || 0,
+        ad_calls: changes.ad_calls || 0,
         total_contacts: changes.total_contacts || 0,
         total_conversion_value: changes.total_conversion_value || 0,
         roas: changes.roas || 0,

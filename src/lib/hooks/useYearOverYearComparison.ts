@@ -31,7 +31,9 @@ interface YearOverYearData {
     clicks: number;
     email_contacts: number;
     click_to_call: number;
-    total_contacts: number;
+    /** Meta calls from ads; null = not collected for that period (not a zero). */
+    ad_calls?: number | null;
+    total_contacts: number | null;
     reservations: number;
     reservation_value: number;
     total_conversion_value: number;
@@ -47,7 +49,9 @@ interface YearOverYearData {
     clicks: number;
     email_contacts: number;
     click_to_call: number;
-    total_contacts: number;
+    /** Meta calls from ads; null = not collected for that period (not a zero). */
+    ad_calls?: number | null;
+    total_contacts: number | null;
     reservations: number;
     reservation_value: number;
     total_conversion_value: number;
@@ -63,6 +67,7 @@ interface YearOverYearData {
     clicks: number;
     email_contacts: number;
     click_to_call: number;
+    ad_calls?: number;
     total_contacts: number;
     reservations: number;
     reservation_value: number;
