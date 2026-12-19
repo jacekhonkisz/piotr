@@ -4,6 +4,7 @@
  */
 
 import logger from './logger';
+import { META_GRAPH_BASE_URL } from './meta-graph-version';
 
 interface SocialInsightsResponse {
   data?: any[];
@@ -59,7 +60,7 @@ interface SocialMetrics {
 
 export class SocialInsightsService {
   private accessToken: string;
-  private baseUrl = 'https://graph.facebook.com/v18.0';
+  private baseUrl = META_GRAPH_BASE_URL;
   private pageAccessTokens: Map<string, string> = new Map(); // Cache page access tokens
 
   constructor(accessToken: string) {

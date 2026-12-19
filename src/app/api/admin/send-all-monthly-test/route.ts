@@ -4,6 +4,7 @@ import { FlexibleEmailService } from '../../../../lib/flexible-email';
 import logger from '../../../../lib/logger';
 import {
   getMicroConversionsForOfflineModel,
+  metaPhoneContactsForOffline,
 } from '@/lib/offline-reservation-estimate';
 import { googleEmailContactsFromRow, googlePhoneContactsFromRow } from '@/lib/google-ads-contact-metrics';
 import { matchesSecret } from '@/lib/shared-secret';
@@ -213,7 +214,7 @@ export async function POST(request: NextRequest) {
             googlePhone: googleAdsSection?.phoneClicks || 0,
             metaFormSubmits: 0,
             metaEmail: metaAdsSection?.emailClicks || 0,
-            metaPhone: metaAdsSection?.phoneClicks || 0
+            metaPhone: metaPhoneContactsForOffline(metaAdsSection?.phoneClicks, metaAdsSection?.adCalls)
           },
           { metaCampaigns: metaCampaignsForEmail }
         );

@@ -36,6 +36,7 @@ import { cpcFromStats, ctrPercentFromStats } from '../../lib/ctr-from-stats';
 import { getDefaultAdsProvider, hasGoogleAds as clientHasGoogleAds, hasMetaAds as clientHasMetaAds } from '../../lib/ads-provider-utils';
 import { useMetricsConfig } from '../../lib/useMetricsConfig';
 import { useReportSectionNav } from '../../hooks/useReportSectionNav';
+import { META_GRAPH_BASE_URL } from '../../lib/meta-graph-version';
 
 type Client = Database['public']['Tables']['clients']['Row'];
 
@@ -948,7 +949,7 @@ function ReportsPageContent() {
       let campaignsData = null;
       
       try {
-        const campaignsResponse = await fetch(`https://graph.facebook.com/v18.0/act_${adAccountId}/campaigns?access_token=${selectedClient.meta_access_token}&fields=id,name,created_time,status`, {
+        const campaignsResponse = await fetch(`${META_GRAPH_BASE_URL}/act_${adAccountId}/campaigns?access_token=${selectedClient.meta_access_token}&fields=id,name,created_time,status`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',

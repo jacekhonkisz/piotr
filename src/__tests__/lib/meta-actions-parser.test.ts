@@ -36,18 +36,29 @@ describe('Meta actions parser', () => {
 
     expect(parsed.click_to_call).toBe(0);
     expect(parsed.email_contacts).toBe(0);
-    expect(parsed.ad_calls).toBe(21);
+    // call_confirm = confirmation-dialog clicks, not placed calls
+    expect(parsed.ad_calls).toBe(0);
   });
 
-  it('uses one deterministic subtype when call confirmations are absent', () => {
-    const phoneClicks = selectMetaPhoneClicks(
-      new Map([
-        ['click_to_call_native_call_placed', 5],
-        ['click_to_call_native_20s_call_connect', 3],
-      ])
-    );
-
-    expect(phoneClicks).toBe(5);
+  it('counts only placed calls, never confirmations or 20s/60s connects', () => {
+    expect(
+      selectMetaPhoneClicks(
+        new Map([
+          ['click_to_call_native_call_placed', 5],
+          ['click_to_call_native_20s_call_connect', 3],
+        ])
+      )
+    ).toBe(5);
+    // Belmonte 23–29.11.2026: confirmations without a placed call are not calls
+    expect(
+      selectMetaPhoneClicks(
+        new Map([
+          ['click_to_call_call_confirm', 1],
+          ['call_confirm_grouped', 1],
+          ['click_to_call_native_20s_call_connect', 1],
+        ])
+      )
+    ).toBe(0);
   });
 
   it('uses explicit client event mappings instead of global defaults', () => {

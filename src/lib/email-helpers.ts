@@ -5,7 +5,8 @@
 
 import {
   getMicroConversionsForOfflineModel,
-  isBelmonteClient
+  isBelmonteClient,
+  metaPhoneContactsForOffline
 } from './offline-reservation-estimate';
 import { cpcFromStats, ctrPercentFromStats } from './ctr-from-stats';
 import { getAppUrl } from './app-url';
@@ -92,7 +93,7 @@ export function prepareClientMonthlyReportData(
       googlePhone: googleAdsData?.phoneClicks || 0,
       metaFormSubmits: 0,
       metaEmail: metaAdsData?.emailClicks || 0,
-      metaPhone: (metaAdsData?.phoneClicks || 0) + (metaAdsData?.adCalls || 0)
+      metaPhone: metaPhoneContactsForOffline(metaAdsData?.phoneClicks, metaAdsData?.adCalls)
     },
     { metaCampaigns }
   );

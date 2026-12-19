@@ -7,7 +7,8 @@ import { getMonthlyOfflineNarrative } from '@/lib/monthly-report-offline-narrati
 import {
   getMicroConversionsForOfflineModel,
   isBelmonteClient,
-  offlineMicroPartsFromCampaigns
+  offlineMicroPartsFromCampaigns,
+  metaPhoneContactsForOffline
 } from '@/lib/offline-reservation-estimate';
 
 const supabase = createClient(
@@ -403,7 +404,10 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
             googlePhone: googleRows.reduce((s, c: any) => s + (c.click_to_call || 0), 0),
             metaFormSubmits: 0,
             metaEmail: metaRows.reduce((s, c: any) => s + (c.email_contacts || 0), 0),
-            metaPhone: metaRows.reduce((s, c: any) => s + (c.click_to_call || 0), 0)
+            metaPhone: metaRows.reduce(
+              (s, c: any) => s + metaPhoneContactsForOffline(c.click_to_call, c.ad_calls),
+              0
+            )
           }
         : offlineMicroPartsFromCampaigns(finalCampaigns);
 
@@ -566,7 +570,8 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
     const metaImpressions = metaSummary.impressions || 0;
     const metaClicks = metaSummary.clicks || 0;
     const metaEmails = metaSummary.email_contacts || 0;
-    const metaPhones = metaSummary.click_to_call || 0;
+    // Website phone clicks + calls from Meta ads (both feed the offline model).
+    const metaPhones = metaPhoneContactsForOffline(metaSummary.click_to_call, metaSummary.ad_calls);
     const metaBE1 = metaSummary.booking_step_1 || 0;
     const metaBE2 = metaSummary.booking_step_2 || 0;
     const metaBE3 = metaSummary.booking_step_3 || 0;

@@ -341,6 +341,7 @@ function computeOfflinePotentialFromReportData(reportData: ReportData) {
           booking_step_1: m.funnel?.booking_step_1 ?? 0,
           email_contacts: m.metrics?.emailContacts ?? 0,
           click_to_call: m.metrics?.phoneContacts ?? 0,
+          ad_calls: m.metrics?.adCalls ?? 0,
         }
       : undefined
   );

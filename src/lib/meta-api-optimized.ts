@@ -4,6 +4,7 @@
  */
 
 import logger from './logger';
+import { META_GRAPH_BASE_URL } from './meta-graph-version';
 
 interface MetaAPIResponse {
   data?: any[];
@@ -271,7 +272,7 @@ const optimizedApiCache = new MemoryManagedCache(
  */
 export class MetaAPIServiceOptimized {
   private accessToken: string;
-  private baseUrl = 'https://graph.facebook.com/v18.0';
+  private baseUrl = META_GRAPH_BASE_URL;
   private requestTimeout = 30000; // 30 seconds
 
   constructor(accessToken: string) {
