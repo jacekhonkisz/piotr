@@ -133,6 +133,26 @@
       "schedule": "0 4 * * 0"
     },
     {
+      "path": "/api/automated/collect-last-completed-week?offset=0&limit=5",
+      "schedule": "0 3 * * 1"
+    },
+    {
+      "path": "/api/automated/collect-last-completed-week?offset=5&limit=5",
+      "schedule": "10 3 * * 1"
+    },
+    {
+      "path": "/api/automated/collect-last-completed-week?offset=10&limit=5",
+      "schedule": "20 3 * * 1"
+    },
+    {
+      "path": "/api/automated/collect-last-completed-week?offset=15&limit=5",
+      "schedule": "30 3 * * 1"
+    },
+    {
+      "path": "/api/automated/collect-last-completed-week?offset=20&limit=5",
+      "schedule": "40 3 * * 1"
+    },
+    {
       "path": "/api/background/cleanup-executive-summaries",
       "schedule": "0 3 * * 6"
     },

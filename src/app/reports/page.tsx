@@ -150,6 +150,7 @@ const fetchReportDataUnified = async (params: {
             success: true,
             data: {
               campaigns: apiResult.data.campaigns || [],
+              campaignDataAvailable: apiResult.data.campaignDataAvailable,
               stats: apiResult.data.stats,
               conversionMetrics: apiResult.data.conversionMetrics
             },
@@ -352,6 +353,7 @@ const fetchReportDataUnified = async (params: {
         success: true,
         data: {
           campaigns: result.data.campaigns || [],
+          campaignDataAvailable: result.data.campaignDataAvailable,
           stats: result.data.stats,
           conversionMetrics: result.data.conversionMetrics,
           // 🔧 FIX: Pass through googleAdsTables to avoid duplicate API calls
@@ -450,6 +452,8 @@ interface MonthlyReport {
     offline_reservations: number;
     offline_value: number;
   };
+  /** false: account totals only, no campaign rows for this period */
+  campaignDataAvailable?: boolean;
   stats?: {
     totalSpend: number;
     totalImpressions: number;
@@ -484,6 +488,8 @@ interface WeeklyReport {
     offline_reservations: number;
     offline_value: number;
   };
+  /** false: account totals only, no campaign rows for this period */
+  campaignDataAvailable?: boolean;
   stats?: {
     totalSpend: number;
     totalImpressions: number;
@@ -2290,6 +2296,7 @@ function ReportsPageContent() {
           averageCtr: data.data.stats.averageCtr !== undefined && data.data.stats.averageCtr !== null ? data.data.stats.averageCtr : undefined,
           averageCpc: data.data.stats.averageCpc !== undefined && data.data.stats.averageCpc !== null ? data.data.stats.averageCpc : undefined
         } : undefined,
+        campaignDataAvailable: data.data?.campaignDataAvailable,
         // 🔧 FIX: Include Google Ads tables data to avoid duplicate API calls
         googleAdsTables: data.data?.googleAdsTables || null
       };

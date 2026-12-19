@@ -15,6 +15,7 @@ import {
 } from '../../../lib/dynamic-conversion-discovery';
 import { getCurrentWeekInfo } from '../../../lib/week-utils';
 import { StandardizedDataFetcher } from '../../../lib/standardized-data-fetcher';
+import { mergeCampaignsById } from '../../../lib/campaign-rows';
 import { getMondayOfWeek, formatDateISO, validateIsMonday } from '../../../lib/week-helpers';
 import { coversEveryDay } from '../../../lib/summary-freshness';
 
@@ -401,8 +402,8 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
   console.log(`🔍 DEBUG: campaign_data length:`, Array.isArray(storedSummary.campaign_data) ? storedSummary.campaign_data.length : 'not array');
   console.log(`🔍 DEBUG: campaign_data sample:`, storedSummary.campaign_data ? JSON.stringify(storedSummary.campaign_data).substring(0, 200) : 'null');
   
-  // Extract data from stored summary
-  const campaigns = storedSummary.campaign_data || [];
+  // Extract data from stored summary (one row per campaign_id)
+  const campaigns = mergeCampaignsById(storedSummary.campaign_data || []);
   const totals = {
     totalSpend: storedSummary.total_spend || 0,
     totalImpressions: storedSummary.total_impressions || 0,
@@ -544,6 +545,8 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       currency: 'PLN'
     },
     campaigns,
+    // Totals built from daily_kpi_data carry no campaign rows.
+    campaignDataAvailable: campaigns.length > 0 || Number(totals.totalSpend) <= 0,
     stats: totals,
     conversionMetrics,
     metaTables: storedSummary.meta_tables, // ✅ RESTORED: Include stored meta tables data
