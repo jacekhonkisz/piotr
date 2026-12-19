@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileText, Loader2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { downloadBlob, filenameFromContentDisposition, isWebKitSafari } from '../lib/download-blob';
 
 interface InteractivePDFButtonProps {
   clientId: string;
@@ -52,11 +53,21 @@ const InteractivePDFButton: React.FC<InteractivePDFButtonProps> = ({
         : 'Download PDF report';
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Safari fallback: a manual link to the generated file, in case the automatic download was ignored.
+  const [fallbackDownload, setFallbackDownload] = useState<{ url: string; filename: string } | null>(null);
+
+  // downloadBlob revokes the object URL after a minute; hide the fallback link before that.
+  useEffect(() => {
+    if (!fallbackDownload) return;
+    const timer = window.setTimeout(() => setFallbackDownload(null), 50_000);
+    return () => window.clearTimeout(timer);
+  }, [fallbackDownload]);
 
   const generateInteractivePDF = async () => {
     try {
       setIsGenerating(true);
       setError(null);
+      setFallbackDownload(null);
 
       // Get the current session token (more robust approach)
       const sessionData = await supabase.auth.getSession();
@@ -196,23 +207,15 @@ const InteractivePDFButton: React.FC<InteractivePDFButtonProps> = ({
       const pdfBlob = await response.blob();
       
       // Extract filename from Content-Disposition header or construct it
-      let filename = '';
-      const contentDisposition = response.headers.get('Content-Disposition');
-      if (contentDisposition) {
-        const filenameMatch = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-        if (filenameMatch && filenameMatch[1]) {
-          filename = decodeURIComponent(filenameMatch[1].replace(/['"]/g, ''));
-        }
-      }
+      let filename = filenameFromContentDisposition(response.headers.get('Content-Disposition'));
       
       // If header extraction failed, construct filename
       if (!filename) {
         // Format date range for filename (DD.MM.YYYY-DD.MM.YYYY)
+        // Reformat YYYY-MM-DD as text: new Date('YYYY-MM-DD') is UTC midnight, which shifts the
+        // day in negative-offset time zones.
         const formatDateForFilename = (dateString: string) => {
-          const date = new Date(dateString);
-          const day = String(date.getDate()).padStart(2, '0');
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const year = date.getFullYear();
+          const [year, month, day] = dateString.slice(0, 10).split('-');
           return `${day}.${month}.${year}`;
         };
         
@@ -223,19 +226,10 @@ const InteractivePDFButton: React.FC<InteractivePDFButtonProps> = ({
         filename = `Raport Reklamowy PBM - ${clientName} - ${okresRaportu}.pdf`;
       }
       
-      // Create download link
-      const url = window.URL.createObjectURL(pdfBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      
-      // Trigger download
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      
-      // Clean up
-      window.URL.revokeObjectURL(url);
+      const url = downloadBlob(pdfBlob, filename);
+      if (isWebKitSafari()) {
+        setFallbackDownload({ url, filename });
+      }
 
     } catch (err) {
       console.error('Error generating interactive PDF:', err);
@@ -266,11 +260,23 @@ const InteractivePDFButton: React.FC<InteractivePDFButtonProps> = ({
         ) : (
           <>
             <FileText className="h-5 w-5" aria-hidden="true" />
-            <span>{pdfLabel}</span>
+            <span className="hidden sm:inline">{pdfLabel}</span>
+            <span className="sm:hidden">PDF</span>
           </>
         )}
       </button>
       
+      {fallbackDownload && !isGenerating && (
+        <a
+          href={fallbackDownload.url}
+          download={fallbackDownload.filename}
+          onClick={() => window.setTimeout(() => setFallbackDownload(null), 0)}
+          className="inline-flex h-10 items-center rounded-md px-2 text-xs font-medium text-blue-700 underline underline-offset-2 lg:h-9"
+        >
+          Pobieranie nie ruszyło? Pobierz PDF
+        </a>
+      )}
+
       {error && (
         <div 
           className="mt-2 text-sm text-red-800 bg-red-100 p-3 rounded-lg border border-red-300 shadow-sm"

@@ -10,8 +10,15 @@ export function smoothScrollToSection(sectionId: string, offset = 96): void {
   const element = document.getElementById(sectionId);
   if (!element) return;
 
+  // On phones the sticky header also holds the section shortcuts and can wrap onto two rows,
+  // so clear its real height rather than the fixed desktop offset.
+  const stickyHeight = Array.from(document.querySelectorAll<HTMLElement>('[data-report-sticky-header]'))
+    .filter((el) => el.offsetHeight > 0 && getComputedStyle(el).position === 'sticky')
+    .reduce((max, el) => Math.max(max, el.offsetHeight), 0);
+  const effectiveOffset = Math.max(offset, stickyHeight + 12);
+
   const start = window.scrollY;
-  const target = element.getBoundingClientRect().top + start - offset;
+  const target = element.getBoundingClientRect().top + start - effectiveOffset;
   const distance = target - start;
   const duration = 650;
   let startTime: number | null = null;

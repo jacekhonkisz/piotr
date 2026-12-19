@@ -23,6 +23,8 @@ import AdsDataToggle from '../../components/AdsDataToggle';
 import GoogleAdsTables from '../../components/GoogleAdsTables';
 import MetaAdsTables from '../../components/MetaAdsTables';
 import ClientSelector from '../../components/ClientSelector';
+import DesktopViewHint from '../../components/DesktopViewHint';
+import { downloadBlob } from '../../lib/download-blob';
 
 import { useAuth } from '../../components/AuthProvider';
 import { supabase } from '../../lib/supabase';
@@ -2997,19 +2999,7 @@ function ReportsPageContent() {
               filename = `Raport Reklamowy PBM - ${sanitizedClientName} - ${okresRaportu}.pdf`;
             }
             
-            // Create download link
-            const url = window.URL.createObjectURL(pdfBlob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            
-            // Trigger download
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            
-            // Clean up
-            window.URL.revokeObjectURL(url);
+            downloadBlob(pdfBlob, filename);
 
             console.log('✅ DEV: PDF generated and downloaded successfully!');
           } catch (pdfError) {
@@ -3253,8 +3243,9 @@ function ReportsPageContent() {
           ]
         : [
             { sectionId: 'meta-placements', label: 'Umiejscowienia', icon: Target },
+            // The Meta view has no "advanced-data" section; that entry scrolled nowhere.
+            { sectionId: 'meta-regions', label: 'Regiony', icon: CalendarDays },
             { sectionId: 'meta-demographics', label: 'Demografia', icon: BarChart3 },
-            { sectionId: 'advanced-data', label: 'Zaawansowane', icon: DatabaseIcon },
           ]),
     ],
     [activeAdsProvider]
@@ -3269,6 +3260,17 @@ function ReportsPageContent() {
     reportSectionIds,
     `${selectedPeriod}-${activeAdsProvider}-${loadingPeriod ?? 'idle'}`
   );
+
+  // Keep the active section chip visible in the horizontally scrolling mobile nav.
+  // scrollLeft only, so the page itself never jumps vertically.
+  const mobileSectionNavRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = mobileSectionNavRef.current;
+    const chip = nav?.querySelector<HTMLElement>(`[data-section-chip="${activeSection}"]`);
+    if (!nav || !chip || nav.offsetParent === null) return;
+    const target = chip.offsetLeft - (nav.clientWidth - chip.offsetWidth) / 2;
+    nav.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+  }, [activeSection]);
 
   console.log('🔍 Selected report logic:', {
     viewType,
@@ -3699,6 +3701,188 @@ function ReportsPageContent() {
     return <ReportsLoading />;
   }
 
+  // Previous / next period stepping, shared by the desktop sidebar and the mobile controls.
+  // availablePeriods is ordered newest first, so "previous" means a higher index.
+  const stepPeriod = (direction: 'older' | 'newer') => {
+    if (!selectedPeriod) return;
+    const currentIndex = availablePeriods.indexOf(selectedPeriod);
+    const targetIndex = direction === 'older' ? currentIndex + 1 : currentIndex - 1;
+    if (targetIndex < 0 || targetIndex >= availablePeriods.length) return;
+    const target = availablePeriods[targetIndex];
+    if (target) {
+      setSelectedPeriod(target);
+      if (!reports[target]) loadPeriodData(target);
+    }
+  };
+  const canStepOlder =
+    !!selectedPeriod &&
+    availablePeriods.indexOf(selectedPeriod) < availablePeriods.length - 1 &&
+    loadingPeriod === null;
+  const canStepNewer =
+    !!selectedPeriod && availablePeriods.indexOf(selectedPeriod) > 0 && loadingPeriod === null;
+
+  /**
+   * Platform toggle, view type and period stepper. The desktop sidebar (≥ lg) renders the
+   * dark variant; phones and tablets get the light variant in the page header, because the
+   * sidebar is hidden below lg and these were the only way to change the period.
+   */
+  const renderPeriodControls = (variant: 'sidebar' | 'mobile') => {
+    const dark = variant === 'sidebar';
+    const viewTypes = [
+      { id: 'monthly' as const, label: 'Miesiąc', icon: Calendar },
+      { id: 'weekly' as const, label: 'Tydzień', icon: CalendarDays },
+      { id: 'all-time' as const, label: 'Cały okres', icon: BarChart3 },
+      { id: 'custom' as const, label: 'Własny', icon: Calendar },
+    ];
+    const toggleBtn = (active: boolean) =>
+      dark
+        ? `flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
+            active ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-white'
+          }`
+        : `flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium transition ${
+            active ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500'
+          }`;
+    const stepBtn = dark
+      ? 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/10 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30'
+      : 'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-30';
+
+    return (
+      <>
+        {showPlatformToggle && (
+          <div className={dark ? 'mt-3 flex rounded-lg bg-white/5 p-0.5' : 'flex rounded-lg bg-slate-100 p-1'}>
+            <button
+              type="button"
+              onClick={() => setActiveAdsProvider('meta')}
+              className={toggleBtn(activeAdsProvider === 'meta')}
+              aria-pressed={activeAdsProvider === 'meta'}
+            >
+              <BarChart3 className={dark ? 'h-3 w-3' : 'h-4 w-4'} />
+              Meta
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveAdsProvider('google')}
+              className={toggleBtn(activeAdsProvider === 'google')}
+              aria-pressed={activeAdsProvider === 'google'}
+            >
+              <Target className={dark ? 'h-3 w-3' : 'h-4 w-4'} />
+              Google
+            </button>
+          </div>
+        )}
+
+        {!showPlatformToggle && dark && (
+          <span className="mt-2 inline-block rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-slate-300">
+            {activeAdsProvider === 'meta' ? 'Meta Ads' : 'Google Ads'}
+          </span>
+        )}
+
+        <div className={dark ? 'mt-3 grid grid-cols-2 gap-1' : 'mt-2 grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1'}>
+          {viewTypes.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => handleViewTypeChange(id)}
+              disabled={id === 'all-time' && isGeneratingAllTimeReport}
+              aria-pressed={viewType === id}
+              className={
+                dark
+                  ? `flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
+                      viewType === id
+                        ? 'bg-white/15 text-white ring-1 ring-white/20'
+                        : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                    } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''}`
+                  : `flex min-h-[40px] items-center justify-center rounded-md px-1 text-[12px] font-medium leading-tight transition ${
+                      viewType === id ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500'
+                    } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''}`
+              }
+            >
+              {id === 'all-time' && isGeneratingAllTimeReport ? (
+                <div className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              ) : dark ? (
+                <Icon className="h-3 w-3 shrink-0" />
+              ) : null}
+              <span className={dark ? 'truncate' : 'text-center'}>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {(viewType === 'monthly' || viewType === 'weekly') && (
+          <div className={dark ? 'mt-3 flex items-center gap-1' : 'mt-2 flex items-center gap-2'}>
+            <button
+              type="button"
+              onClick={() => stepPeriod('older')}
+              disabled={!canStepOlder}
+              className={stepBtn}
+              aria-label="Poprzedni okres"
+            >
+              <ChevronLeft className={dark ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
+            </button>
+            <div className="relative min-w-0 flex-1">
+              <select
+                value={selectedPeriod || ''}
+                onChange={handlePeriodChange}
+                disabled={loadingPeriod !== null}
+                className={
+                  dark
+                    ? 'h-7 w-full cursor-pointer appearance-none truncate rounded-md border border-white/10 bg-white/5 px-2 pr-6 text-center text-[11px] font-medium text-white focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/30 disabled:opacity-50'
+                    : 'h-11 w-full cursor-pointer appearance-none truncate rounded-lg border border-slate-200 bg-white px-3 pr-8 text-center text-base font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50'
+                }
+                aria-label="Wybierz okres"
+              >
+                {availablePeriods.map((periodId) => {
+                  if (viewType === 'monthly') {
+                    const [year, month] = periodId.split('-').map(Number);
+                    if (year && month) {
+                      const date = new Date(year, month - 1, 1);
+                      return (
+                        <option key={periodId} value={periodId} className="text-slate-900">
+                          {formatDate(date.toISOString())}
+                        </option>
+                      );
+                    }
+                  } else {
+                    const [year, weekStr] = periodId.split('-W');
+                    const week = parseInt(weekStr || '1');
+                    return (
+                      <option key={periodId} value={periodId} className="text-slate-900">
+                        {getWeekDateRange(parseInt(year || new Date().getFullYear().toString()), week)}
+                      </option>
+                    );
+                  }
+                  return null;
+                })}
+              </select>
+              <ChevronDown
+                className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-slate-400 ${
+                  dark ? 'right-1.5 h-3 w-3' : 'right-3 h-4 w-4'
+                }`}
+              />
+              {loadingPeriod && (
+                <div className={`absolute top-1/2 -translate-y-1/2 ${dark ? 'left-1.5' : 'left-3'}`}>
+                  <div
+                    className={`h-3 w-3 animate-spin rounded-full border-2 border-t-transparent ${
+                      dark ? 'border-white' : 'border-blue-600'
+                    }`}
+                  />
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => stepPeriod('newer')}
+              disabled={!canStepNewer}
+              className={stepBtn}
+              aria-label="Następny okres"
+            >
+              <ChevronRight className={dark ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
+            </button>
+          </div>
+        )}
+      </>
+    );
+  };
+
   return (
     <div className="min-h-screen" style={{ backgroundColor: '#F7F9FC' }}>
       {error && (
@@ -3753,157 +3937,7 @@ function ReportsPageContent() {
           <div className="truncate text-sm font-semibold">{selectedClient?.name || 'Klient'}</div>
           <div className="mt-1 truncate text-[11px] text-slate-400">{activePeriodLabel}</div>
 
-          {showPlatformToggle && (
-            <div className="mt-3 flex rounded-lg bg-white/5 p-0.5">
-              <button
-                type="button"
-                onClick={() => setActiveAdsProvider('meta')}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
-                  activeAdsProvider === 'meta' ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <BarChart3 className="h-3 w-3" />
-                Meta
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveAdsProvider('google')}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
-                  activeAdsProvider === 'google' ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Target className="h-3 w-3" />
-                Google
-              </button>
-            </div>
-          )}
-
-          {!showPlatformToggle && (
-            <span className="mt-2 inline-block rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-slate-300">
-              {activeAdsProvider === 'meta' ? 'Meta Ads' : 'Google Ads'}
-            </span>
-          )}
-
-          <div className="mt-3 grid grid-cols-2 gap-1">
-            {(
-              [
-                { id: 'monthly' as const, label: 'Miesiąc', icon: Calendar },
-                { id: 'weekly' as const, label: 'Tydzień', icon: CalendarDays },
-                { id: 'all-time' as const, label: 'Cały okres', icon: BarChart3 },
-                { id: 'custom' as const, label: 'Własny', icon: Calendar },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => handleViewTypeChange(id)}
-                disabled={id === 'all-time' && isGeneratingAllTimeReport}
-                className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
-                  viewType === id
-                    ? 'bg-white/15 text-white ring-1 ring-white/20'
-                    : 'text-slate-400 hover:bg-white/10 hover:text-white'
-                } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''}`}
-              >
-                {id === 'all-time' && isGeneratingAllTimeReport ? (
-                  <div className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                ) : (
-                  <Icon className="h-3 w-3 shrink-0" />
-                )}
-                <span className="truncate">{label}</span>
-              </button>
-            ))}
-          </div>
-
-          {(viewType === 'monthly' || viewType === 'weekly') && (
-            <div className="mt-3 flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedPeriod) {
-                    const currentIndex = availablePeriods.indexOf(selectedPeriod);
-                    if (currentIndex < availablePeriods.length - 1) {
-                      const nextPeriod = availablePeriods[currentIndex + 1];
-                      if (nextPeriod) {
-                        setSelectedPeriod(nextPeriod);
-                        if (!reports[nextPeriod]) loadPeriodData(nextPeriod);
-                      }
-                    }
-                  }
-                }}
-                disabled={
-                  !selectedPeriod ||
-                  availablePeriods.indexOf(selectedPeriod || '') >= availablePeriods.length - 1 ||
-                  loadingPeriod !== null
-                }
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/10 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30"
-                aria-label="Poprzedni okres"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <div className="relative min-w-0 flex-1">
-                <select
-                  value={selectedPeriod || ''}
-                  onChange={handlePeriodChange}
-                  disabled={loadingPeriod !== null}
-                  className="h-7 w-full cursor-pointer appearance-none truncate rounded-md border border-white/10 bg-white/5 px-2 pr-6 text-center text-[11px] font-medium text-white focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/30 disabled:opacity-50"
-                  aria-label="Wybierz okres"
-                >
-                  {availablePeriods.map((periodId) => {
-                    if (viewType === 'monthly') {
-                      const [year, month] = periodId.split('-').map(Number);
-                      if (year && month) {
-                        const date = new Date(year, month - 1, 1);
-                        return (
-                          <option key={periodId} value={periodId} className="text-slate-900">
-                            {formatDate(date.toISOString())}
-                          </option>
-                        );
-                      }
-                    } else {
-                      const [year, weekStr] = periodId.split('-W');
-                      const week = parseInt(weekStr || '1');
-                      return (
-                        <option key={periodId} value={periodId} className="text-slate-900">
-                          {getWeekDateRange(parseInt(year || new Date().getFullYear().toString()), week)}
-                        </option>
-                      );
-                    }
-                    return null;
-                  })}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
-                {loadingPeriod && (
-                  <div className="absolute left-1.5 top-1/2 -translate-y-1/2">
-                    <div className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedPeriod) {
-                    const currentIndex = availablePeriods.indexOf(selectedPeriod);
-                    if (currentIndex > 0) {
-                      const prevPeriod = availablePeriods[currentIndex - 1];
-                      if (prevPeriod) {
-                        setSelectedPeriod(prevPeriod);
-                        if (!reports[prevPeriod]) loadPeriodData(prevPeriod);
-                      }
-                    }
-                  }
-                }}
-                disabled={
-                  !selectedPeriod ||
-                  availablePeriods.indexOf(selectedPeriod || '') <= 0 ||
-                  loadingPeriod !== null
-                }
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/10 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30"
-                aria-label="Następny okres"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
+          {renderPeriodControls('sidebar')}
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-3 text-[13px]">
           {reportNavItems.map((item) => {
@@ -3941,7 +3975,10 @@ function ReportsPageContent() {
 
       <div className="lg:pl-60">
       <div className="mx-auto max-w-[1500px] px-4 py-3 sm:px-5 sm:py-4 xl:px-6">
-        <div className="sticky top-0 z-[80] -mx-4 mb-3 border-b border-slate-200/80 bg-slate-50/95 px-4 py-2 backdrop-blur sm:-mx-5 sm:px-5 xl:-mx-6 xl:px-6">
+        {/* Sticky on desktop only; on phones the section shortcuts below stay pinned instead,
+            so the header does not cover a third of the screen. */}
+        <div data-report-sticky-header
+          className="z-[80] -mx-4 border-b border-slate-200/80 bg-slate-50/95 px-4 py-2 backdrop-blur sm:-mx-5 sm:px-5 lg:sticky lg:top-0 lg:mb-3 xl:-mx-6 xl:px-6">
           <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               {profile?.role === 'admin' ? (
@@ -3966,7 +4003,7 @@ function ReportsPageContent() {
                   handleRefresh();
                 }}
                 disabled={loadingPeriod !== null}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition ${
+                className={`inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition lg:h-9 lg:px-2.5 ${
                   loadingPeriod
                     ? 'cursor-wait border border-blue-600 bg-blue-600 text-white'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -3982,7 +4019,7 @@ function ReportsPageContent() {
                   clientId={client?.id || ''}
                   dateStart={selectedReport?.date_range_start || ''}
                   dateEnd={selectedReport?.date_range_end || ''}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-800 bg-slate-800 px-3 text-xs font-medium text-white transition hover:bg-slate-900"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-md border border-slate-800 bg-slate-800 px-3 text-xs lg:h-9 font-medium text-white transition hover:bg-slate-900"
                   campaigns={selectedReport?.campaigns || []}
                   totals={getSelectedPeriodTotals()}
                   client={client}
@@ -3995,14 +4032,57 @@ function ReportsPageContent() {
 
               <button
                 onClick={() => router.push(profile?.role === 'admin' ? '/admin' : '/dashboard')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-xs font-medium text-slate-600 transition hover:border-slate-200 hover:bg-white hover:text-slate-900"
+                className="inline-flex h-10 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-xs font-medium text-slate-600 lg:h-9 transition hover:border-slate-200 hover:bg-white hover:text-slate-900"
               >
                 <ChevronLeft className="h-4 w-4" />
                 <span>Powrót</span>
               </button>
             </div>
           </div>
+
         </div>
+
+        {/* Section shortcuts — the desktop sidebar nav is hidden below lg */}
+        <nav
+          ref={mobileSectionNavRef}
+          data-report-sticky-header
+          className="sticky top-0 z-[80] -mx-4 mb-3 flex gap-1.5 overflow-x-auto border-b border-slate-200/80 bg-slate-50/95 px-4 py-2 backdrop-blur [scrollbar-width:none] sm:-mx-5 sm:px-5 lg:hidden [&::-webkit-scrollbar]:hidden"
+          aria-label="Sekcje raportu"
+        >
+          {reportNavItems.map((item) => {
+            const isActive = activeSection === item.sectionId;
+            return (
+              <button
+                key={item.sectionId}
+                type="button"
+                data-section-chip={item.sectionId}
+                onClick={() => scrollToSection(item.sectionId)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition ${
+                  isActive
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Period and platform controls for phones and tablets */}
+        <div
+          data-mobile-report-controls
+          className="mb-3 rounded-xl border border-slate-200/80 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:hidden"
+        >
+          <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
+            <span className="truncate text-sm font-semibold text-slate-900">{selectedClient?.name || 'Raport'}</span>
+            <span className="shrink-0 text-xs capitalize text-slate-500">{activePeriodLabel}</span>
+          </div>
+          {renderPeriodControls('mobile')}
+        </div>
+
+        <DesktopViewHint />
 
         {/* All Time Warning */}
         {viewType === 'all-time' && (

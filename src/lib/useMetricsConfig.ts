@@ -249,19 +249,29 @@ export function useMetricsConfig(
     // Supabase realtime (requires `client_dashboard_config` in the
     // `supabase_realtime` publication). Belt-and-suspenders for cross-user
     // updates where BroadcastChannel/localStorage cannot reach.
-    const channel = supabase
-      .channel(`client_dashboard_config:${clientId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'client_dashboard_config',
-          filter: `client_id=eq.${clientId}`,
-        },
-        () => refreshConfig(clientId)
-      )
-      .subscribe();
+    //
+    // Optional: Safari throws synchronously ("SecurityError: The operation is insecure") when
+    // a WebSocket is blocked by CSP, Lockdown Mode or a network policy. An exception here used
+    // to take the whole report down, so a failed subscription only disables live updates.
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      channel = supabase
+        .channel(`client_dashboard_config:${clientId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'client_dashboard_config',
+            filter: `client_id=eq.${clientId}`,
+          },
+          () => refreshConfig(clientId)
+        )
+        .subscribe();
+    } catch (err) {
+      console.warn('Metrics config realtime unavailable; live label updates disabled.', err);
+      channel = null;
+    }
 
     return () => {
       window.removeEventListener('metrics-config-updated', onSameTabEvent);
@@ -270,7 +280,13 @@ export function useMetricsConfig(
       if (bc) {
         try { bc.close(); } catch {}
       }
-      void supabase.removeChannel(channel);
+      if (channel) {
+        try {
+          void supabase.removeChannel(channel).catch(() => {});
+        } catch {
+          // ignore teardown errors of a socket that never opened
+        }
+      }
     };
   }, [clientId, fetchConfig, hasOverride]);
 
