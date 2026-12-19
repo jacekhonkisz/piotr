@@ -4,6 +4,7 @@ import chromium from '@sparticuz/chromium';
 import logger from '@/lib/logger';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 import { authenticateRequest } from '@/lib/auth-middleware';
+import { isCampaignListUnavailable } from '@/lib/campaign-rows';
 import { getPdfBrandLogoDataUrl } from '@/lib/pdf-brand-logo';
 import {
   getMicroConversionsForOfflineModel,
@@ -178,6 +179,8 @@ interface ReportData {
       adCalls?: number;
     };
     campaigns: any[];
+    /** false: totals are valid but no campaign-level rows exist for the period. */
+    campaignDataAvailable?: boolean;
     funnel: {
       booking_step_1: number;
       booking_step_2: number;
@@ -224,6 +227,8 @@ interface ReportData {
       adCalls?: number;
     };
     campaigns: any[];
+    /** false: totals are valid but no campaign-level rows exist for the period. */
+    campaignDataAvailable?: boolean;
     funnel: {
       booking_step_1: number;
       booking_step_2: number;
@@ -4870,7 +4875,30 @@ function mediaMetricsBlock(reportData: ReportData, platform: ReportPlatform): Re
   };
 }
 
+/** Shown instead of campaign sections when only account totals exist. */
+const CAMPAIGN_DATA_UNAVAILABLE_TEXT =
+  'Dane na poziomie kampanii nie są dostępne dla tego okresu. Wydatki, rezerwacje i pozostałe sumy w raporcie są kompletne; podział na kampanie pojawi się po ponownym zebraniu danych.';
+
+function campaignDataUnavailable(reportData: ReportData, platform: ReportPlatform): boolean {
+  const data = platformData(reportData, platform);
+  if (!data) return false;
+  return isCampaignListUnavailable({
+    campaignDataAvailable: data.campaignDataAvailable,
+    campaigns: data.campaigns,
+    totalSpend: data.metrics?.totalSpend,
+  });
+}
+
 function campaignBlocks(reportData: ReportData, platform: ReportPlatform): ReportBlock[] {
+  if (campaignDataUnavailable(reportData, platform)) {
+    return [{
+      title: platformName(platform),
+      subtitle: 'Kampanie',
+      platform,
+      heightMm: 40,
+      html: framedSection('Kampanie', `<div class="empty-panel campaign-data-unavailable">${escapeHtml(CAMPAIGN_DATA_UNAVAILABLE_TEXT)}</div>`),
+    }];
+  }
   const rows = sortedCampaigns(reportData, platform);
   const columns = campaignCompactColumns(reportData, platform);
   const contribution = campaignContributionChart(reportData, platform);
@@ -6521,6 +6549,7 @@ async function fetchReportData(clientId: string, dateRange: { start: string; end
           adCalls: sanitizeNumber(conversionMetrics.ad_calls)
         },
         campaigns: campaigns,
+        campaignDataAvailable: (metaData as any).campaignDataAvailable !== false,
         funnel: {
           booking_step_1: conversionMetrics.booking_step_1 || 0,
           booking_step_2: conversionMetrics.booking_step_2 || 0,
@@ -6714,6 +6743,7 @@ async function fetchReportData(clientId: string, dateRange: { start: string; end
           phoneContacts: googlePhoneContacts
         },
         campaigns: campaigns,
+        campaignDataAvailable: (googleData as any).campaignDataAvailable !== false,
         funnel: {
           booking_step_1: conversionMetrics.booking_step_1 || 0,
           booking_step_2: conversionMetrics.booking_step_2 || 0,

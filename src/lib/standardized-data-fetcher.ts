@@ -4,15 +4,19 @@
  * ONE SINGLE SOURCE OF TRUTH for all data fetching in the system.
  * This replaces all inconsistent fetching logics with a unified approach.
  * 
- * PRIORITY ORDER (ALWAYS):
- * 1. daily_kpi_data (most accurate, real-time collected)
- * 2. Live API call (if no daily data available)
- * 3. Fallback to cached summaries (last resort)
+ * PRIORITY ORDER:
+ * - Current week/month: smart cache → campaign_summaries → live API → daily_kpi_data
+ * - Finished periods:   campaign_summaries → live API → daily_kpi_data
+ *
+ * daily_kpi_data holds account totals per day, never campaigns. It is the last
+ * resort and returns campaigns: [] with campaignDataAvailable: false, so the
+ * report shows "campaign data unavailable" instead of fake per-day campaigns.
  */
 
 import { supabase, supabaseAdmin } from './supabase';
 import { wasCollectedBeforePeriodEnded, isPeriodComplete, coversEveryDay, summaryPeriodEnd, rangeIsWholePeriods } from './summary-freshness';
 import logger from './logger';
+import { mergeCampaignsById } from './campaign-rows';
 
 // ✅ GLOBAL deduplication cache for ALL data fetches (Meta & Google)
 const globalDataFetchCache = new Map<string, {
@@ -63,6 +67,12 @@ export interface StandardizedDataResult {
       purchase_value?: number;
     };
     campaigns: any[];
+    /**
+     * false when the source holds only account totals (daily_kpi_data) or a
+     * stored summary lost its campaign rows: totals are valid, the campaign
+     * list is not. Missing/true means the campaign list is complete.
+     */
+    campaignDataAvailable?: boolean;
     /** dyn_meta_* counts from campaign actions (server-computed) */
     dynamicMetricValues?: Record<string, number>;
   };
@@ -122,7 +132,13 @@ export class StandardizedDataFetcher {
     // Create the fetch promise and store it in global cache
     const fetchPromise = (async () => {
       try {
-        return await this._fetchDataInternal(params);
+        const result = await this._fetchDataInternal(params);
+        // One row per campaign_id whatever the source (cache, summary, API);
+        // per-day placeholder rows never reach a campaign section.
+        if (result?.data && Array.isArray(result.data.campaigns)) {
+          result.data.campaigns = mergeCampaignsById(result.data.campaigns);
+        }
+        return result;
       } finally {
         // Clean up global cache after completion
         globalDataFetchCache.delete(fetchKey);
@@ -325,37 +341,10 @@ export class StandardizedDataFetcher {
           }
         }
         
-        // ✅ FIXED: Try daily_kpi_data for historical if summaries incomplete
-        console.log(`📊 HISTORICAL: Trying daily_kpi_data for ${platform}...`);
-        dataSources.push('daily_kpi_data');
-        
-        const dailyResult = await this.fetchFromDailyKpiData(clientId, dateRange, platform);
-        if (dailyResult.success) {
-          const responseTime = Date.now() - startTime;
-          
-          console.log(`✅ SUCCESS: daily_kpi_data returned data in ${responseTime}ms`);
-          
-          return {
-            success: true,
-            data: dailyResult.data!,
-            debug: {
-              source: 'daily-kpi-data',
-              cachePolicy: 'database-first-historical',
-              responseTime,
-              reason,
-              dataSourcePriority: dataSources,
-              periodType: 'historical'
-            },
-            validation: {
-              actualSource: 'daily_kpi_data',
-              expectedSource: 'daily_kpi_data',
-              isConsistent: true
-            }
-          };
-        }
-        
-        // Last resort for historical: live API
-        console.log('4️⃣ HISTORICAL: No database data, trying live API fallback...');
+        // No usable stored summary: ask the API, which returns real campaigns.
+        // daily_kpi_data (account totals only) comes after, never before, so a
+        // report is not built from per-day pseudo-campaigns.
+        console.log('4️⃣ HISTORICAL: No usable campaign_summaries row, trying live API (campaign level)...');
         dataSources.push('live_api_with_cache_storage');
         
         const liveResult = await this.fetchFromLiveAPIWithCaching(clientId, dateRange, platform, sessionToken);
@@ -378,6 +367,35 @@ export class StandardizedDataFetcher {
               actualSource: 'live_api',
               expectedSource: 'campaign_summaries',
               isConsistent: true
+            }
+          };
+        }
+
+        // Last resort: account totals from daily_kpi_data, without campaigns.
+        console.log(`📊 HISTORICAL: Live API unavailable, falling back to daily_kpi_data totals for ${platform} (no campaign rows)...`);
+        dataSources.push('daily_kpi_data');
+        
+        const dailyResult = await this.fetchFromDailyKpiData(clientId, dateRange, platform);
+        if (dailyResult.success) {
+          const responseTime = Date.now() - startTime;
+          
+          console.log(`✅ SUCCESS: daily_kpi_data returned data in ${responseTime}ms`);
+          
+          return {
+            success: true,
+            data: dailyResult.data!,
+            debug: {
+              source: 'daily-kpi-data',
+              cachePolicy: 'database-first-historical',
+              responseTime,
+              reason,
+              dataSourcePriority: dataSources,
+              periodType: 'historical'
+            },
+            validation: {
+              actualSource: 'daily_kpi_data',
+              expectedSource: 'campaign_summaries',
+              isConsistent: false
             }
           };
         }
@@ -478,14 +496,41 @@ export class StandardizedDataFetcher {
           }
         }
         
-        // ✅ FALLBACK: Try daily_kpi_data for current period if smart cache and summaries failed
-        console.log(`📊 CURRENT PERIOD FALLBACK: Trying daily_kpi_data for ${platform}...`);
+        // Live API before daily totals: it carries real campaign rows.
+        console.log('🚀 CURRENT PERIOD FALLBACK: Trying live API...');
+        dataSources.push('live_api_with_cache_storage');
+        
+        const liveResult = await this.fetchFromLiveAPIWithCaching(clientId, dateRange, platform, sessionToken);
+        if (liveResult.success) {
+          const responseTime = Date.now() - startTime;
+          console.log(`✅ FALLBACK SUCCESS: Live API returned data in ${responseTime}ms`);
+          
+          return {
+            success: true,
+            data: liveResult.data!,
+            debug: {
+              source: 'live-api-with-cache-storage',
+              cachePolicy: 'live-api-smart-cache-update',
+              responseTime,
+              reason,
+              dataSourcePriority: dataSources
+            },
+            validation: {
+              actualSource: 'live_api',
+              expectedSource: 'smart_cache',
+              isConsistent: false
+            }
+          };
+        }
+
+        // ✅ LAST RESORT: daily_kpi_data totals (no campaign rows)
+        console.log(`📊 CURRENT PERIOD LAST RESORT: Trying daily_kpi_data for ${platform}...`);
         dataSources.push('daily_kpi_data');
         
         const dailyResult = await this.fetchFromDailyKpiData(clientId, dateRange, platform);
         if (dailyResult.success) {
           const responseTime = Date.now() - startTime;
-          console.log(`✅ FALLBACK SUCCESS: daily_kpi_data returned data in ${responseTime}ms`);
+          console.log(`✅ LAST RESORT SUCCESS: daily_kpi_data returned totals in ${responseTime}ms (campaign data unavailable)`);
           
           return {
             success: true,
@@ -506,32 +551,6 @@ export class StandardizedDataFetcher {
           };
         }
         
-        // ✅ LAST RESORT: Live API for current period
-        console.log('🚀 CURRENT PERIOD LAST RESORT: Trying live API...');
-        dataSources.push('live_api_with_cache_storage');
-        
-        const liveResult = await this.fetchFromLiveAPIWithCaching(clientId, dateRange, platform, sessionToken);
-        if (liveResult.success) {
-          const responseTime = Date.now() - startTime;
-          console.log(`✅ LAST RESORT SUCCESS: Live API returned data in ${responseTime}ms`);
-          
-          return {
-            success: true,
-            data: liveResult.data!,
-            debug: {
-              source: 'live-api-with-cache-storage',
-              cachePolicy: 'live-api-smart-cache-update',
-              responseTime,
-              reason,
-              dataSourcePriority: dataSources
-            },
-            validation: {
-              actualSource: 'live_api',
-              expectedSource: 'smart_cache',
-              isConsistent: false
-            }
-          };
-        }
       }
       
       // FAILURE: No data available
@@ -762,34 +781,11 @@ export class StandardizedDataFetcher {
     const roas = conversionMetrics.roas;
     const cost_per_reservation = conversionMetrics.cost_per_reservation;
     
-    // 🔧 FIX: Create synthetic campaigns from daily data for reports compatibility
-    // The reports page expects campaigns array to display data properly
-    const syntheticCampaigns = dailyRecords.map((record, index) => ({
-      id: `daily-${record.client_id}-${record.date}-${index}`,
-      campaign_id: `daily-campaign-${record.date}`,
-      campaign_name: `Daily Data ${record.date}`,
-      spend: record.total_spend || 0,
-      impressions: record.total_impressions || 0,
-      clicks: record.total_clicks || 0,
-      conversions: record.total_conversions || 0,
-      ctr: record.total_impressions > 0 ? ((record.total_clicks || 0) / record.total_impressions) * 100 : 0,
-      cpc: record.total_clicks > 0 ? (record.total_spend || 0) / record.total_clicks : 0,
-      cpa: record.total_conversions > 0 ? (record.total_spend || 0) / record.total_conversions : 0,
-      date_start: record.date,
-      date_stop: record.date,
-      // Conversion metrics from daily data INCLUDING reach and booking_step_3
-      click_to_call: record.click_to_call || 0,
-      ad_calls: record.ad_calls || 0,
-      email_contacts: record.email_contacts || 0,
-      booking_step_1: record.booking_step_1 || 0,
-      booking_step_2: record.booking_step_2 || 0,
-      booking_step_3: (record as any).booking_step_3 || 0,
-      reservations: record.reservations || 0,
-      reservation_value: record.reservation_value || 0,
-      reach: (record as any).reach || 0
-    }));
-    
-    console.log(`✅ Created ${syntheticCampaigns.length} synthetic campaigns from daily data`);
+    // daily_kpi_data holds one ACCOUNT-level row per day. Those rows are not
+    // campaigns: turning them into "Daily Data YYYY-MM-DD" campaigns put days
+    // into the campaign sections of reports (Belmonte, 07–13.12.2026). Return
+    // no campaign rows and say so; totals above remain valid.
+    console.log(`ℹ️ daily_kpi_data has account totals only — campaign-level data unavailable for ${dateRange.start}..${dateRange.end}`);
     
     return {
       success: true,
@@ -803,7 +799,9 @@ export class StandardizedDataFetcher {
           averageCpc
         },
         conversionMetrics,
-        campaigns: syntheticCampaigns // Now includes synthetic campaigns for reports compatibility
+        campaigns: [],
+        // No spend means no campaigns to list, so nothing is missing.
+        campaignDataAvailable: totals.totalSpend <= 0
       }
     };
   }
@@ -1097,7 +1095,7 @@ export class StandardizedDataFetcher {
           const conversionMappings = await loadClientConversionMappings(clientId);
           const enhancedCampaigns = enhanceCampaignsWithConversions(apiResult, conversionMappings);
           
-          const campaigns = enhancedCampaigns.map((campaign: any) => ({
+          const campaigns = mergeCampaignsById(enhancedCampaigns.map((campaign: any) => ({
             campaign_id: campaign.campaign_id || campaign.id,
             campaign_name: campaign.campaign_name || campaign.name,
             status: campaign.status || 'ACTIVE',
@@ -1121,7 +1119,9 @@ export class StandardizedDataFetcher {
             // Preserve raw Meta arrays for dyn_meta_* metric snapshots (dashboard / discovery)
             actions: campaign.actions,
             action_values: campaign.action_values,
-          }));
+            date_start: campaign.date_start,
+            date_stop: campaign.date_stop,
+          })));
           
           const parsedConversionMetrics = aggregateConversionMetrics(enhancedCampaigns);
           
@@ -1516,7 +1516,7 @@ export class StandardizedDataFetcher {
       : (storedSummary.campaign_data ? [storedSummary.campaign_data] : []);
     
     // ✅ FIX: Transform campaigns to add conversion_value (for Meta, same as reservation_value)
-    const campaigns = rawCampaigns.map((campaign: any) => ({
+    const campaigns = mergeCampaignsById(rawCampaigns).map((campaign: any) => ({
       ...campaign,
       // For Meta Ads, conversion_value = reservation_value (from omni_purchase action)
       conversion_value: campaign.conversion_value ?? campaign.reservation_value ?? 0,
@@ -1577,7 +1577,9 @@ export class StandardizedDataFetcher {
           purchase: Math.round(sanitizeNumber((storedSummary as any).purchase)),
           purchase_value: Math.round(sanitizeNumber((storedSummary as any).purchase_value) * 100) / 100,
         },
-        campaigns: campaigns // ✅ FIX: Always return array
+        campaigns: campaigns, // ✅ FIX: Always return array
+        // A row with spend but no campaign rows cannot feed campaign sections.
+        campaignDataAvailable: campaigns.length > 0 || totalSpend === 0
       },
       debug: {
         source: 'campaign-summaries-database',

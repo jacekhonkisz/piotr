@@ -445,30 +445,9 @@ export class ProductionDataManager {
     const roas = totals.totalSpend > 0 && totals.reservation_value > 0 ? totals.reservation_value / totals.totalSpend : 0;
     const cost_per_reservation = totals.reservations > 0 && totals.totalSpend > 0 ? totals.totalSpend / totals.reservations : 0;
     
-    // Create synthetic campaigns from daily data
-    const syntheticCampaigns = dailyRecords.map((record, index) => ({
-      id: `daily-${record.client_id}-${record.date}-${index}`,
-      campaign_id: `daily-campaign-${record.date}`,
-      campaign_name: `Daily Data ${record.date}`,
-      spend: record.total_spend || 0,
-      impressions: record.total_impressions || 0,
-      clicks: record.total_clicks || 0,
-      conversions: record.total_conversions || 0,
-      ctr: record.total_impressions > 0 ? ((record.total_clicks || 0) / record.total_impressions) * 100 : 0,
-      cpc: record.total_clicks > 0 ? (record.total_spend || 0) / record.total_clicks : 0,
-      date_start: record.date,
-      date_stop: record.date,
-      // Conversion metrics
-      click_to_call: record.click_to_call || 0,
-      ad_calls: record.ad_calls || 0,
-      email_contacts: record.email_contacts || 0,
-      booking_step_1: record.booking_step_1 || 0,
-      booking_step_2: record.booking_step_2 || 0,
-      booking_step_3: (record as any).booking_step_3 || 0,
-      reservations: (record as any).reservations || 0,
-      reservation_value: (record as any).reservation_value || 0,
-      reach: (record as any).reach || 0
-    }));
+    // daily_kpi_data rows are account totals per day, not campaigns. Never
+    // present them as campaigns ("Daily Data YYYY-MM-DD"); report the campaign
+    // list as unavailable instead.
     
     return {
       success: true,
@@ -492,7 +471,8 @@ export class ProductionDataManager {
           cost_per_reservation,
           reach: totals.reach
         },
-        campaigns: syntheticCampaigns
+        campaigns: [],
+        campaignDataAvailable: totals.totalSpend <= 0
       }
     };
   }

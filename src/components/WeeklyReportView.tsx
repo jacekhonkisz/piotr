@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Clock, Download, Eye, EyeOff, BarChart3, HelpCircle, MousePointer, PhoneCall, Mail, DollarSign, Percent, Target } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { isCampaignListUnavailable } from '../lib/campaign-rows';
 import { useYearOverYearComparison } from '@/lib/hooks/useYearOverYearComparison';
 import ConversionFunnel from './ConversionFunnel';
 import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
@@ -67,6 +68,16 @@ interface WeeklyReport {
   date_range_end: string;
   generated_at?: string;
   campaigns: Campaign[];
+  /** false: account totals only, no campaign rows for this period */
+  campaignDataAvailable?: boolean;
+  stats?: {
+    totalSpend: number;
+    totalImpressions: number;
+    totalClicks: number;
+    totalConversions?: number;
+    averageCtr?: number;
+    averageCpc?: number;
+  };
   conversionMetrics?: {
     click_to_call: number;
     ad_calls?: number;
@@ -612,10 +623,11 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
     
     // Calculate current period totals from existing report data
     // 🎯 STANDARDIZED: Use getConversionMetric helper for consistency
+    // Account totals first: the campaign list can be missing while totals are valid.
     const currentTotals = {
-      spend: firstReport.campaigns.reduce((sum, c) => sum + (c.spend || 0), 0),
-      impressions: firstReport.campaigns.reduce((sum, c) => sum + (c.impressions || 0), 0),
-      clicks: firstReport.campaigns.reduce((sum, c) => sum + (c.clicks || 0), 0),
+      spend: firstReport.stats?.totalSpend ?? firstReport.campaigns.reduce((sum, c) => sum + (c.spend || 0), 0),
+      impressions: firstReport.stats?.totalImpressions ?? firstReport.campaigns.reduce((sum, c) => sum + (c.impressions || 0), 0),
+      clicks: firstReport.stats?.totalClicks ?? firstReport.campaigns.reduce((sum, c) => sum + (c.clicks || 0), 0),
       // ✅ Use standardized helper (priority: conversionMetrics → campaigns.reduce())
       booking_step_1: getConversionMetric(firstReport, 'booking_step_1', firstReport.campaigns),
       booking_step_2: getConversionMetric(firstReport, 'booking_step_2', firstReport.campaigns),
@@ -777,7 +789,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         };
         
         // Calculate campaign performance totals
-        const campaignTotals = campaigns.reduce((acc, campaign) => {
+        const summedCampaignTotals = campaigns.reduce((acc, campaign) => {
           return {
             spend: acc.spend + (campaign.spend || 0),
             impressions: acc.impressions + (campaign.impressions || 0),
@@ -791,6 +803,21 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
           clicks: 0, 
           reach: 0,
           status: 'UNKNOWN'
+        });
+        // Spend/impressions/clicks come from the account totals when present, so
+        // they stay correct when the period has no campaign rows.
+        const campaignTotals = report.stats
+          ? {
+              ...summedCampaignTotals,
+              spend: Number(report.stats.totalSpend) || 0,
+              impressions: Number(report.stats.totalImpressions) || 0,
+              clicks: Number(report.stats.totalClicks) || 0,
+            }
+          : summedCampaignTotals;
+        const campaignDataMissing = isCampaignListUnavailable({
+          campaignDataAvailable: report.campaignDataAvailable,
+          campaigns,
+          totalSpend: campaignTotals.spend,
         });
         
         // Calculate derived campaign metrics
@@ -1495,7 +1522,19 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
               </section>
             )}
 
-            {campaigns.length > 0 && campaignsSortedBySpend.length === 0 && (
+            {campaignDataMissing && (
+              <section>
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center">
+                  <BarChart3 className="h-8 w-8 text-gray-400 mx-auto mb-3" />
+                  <h3 className="text-lg font-medium text-gray-900 mb-2">Dane kampanii niedostępne</h3>
+                  <p className="text-gray-600">
+                    Dla tego okresu mamy kompletne sumy konta, ale nie podział na kampanie. Lista kampanii pojawi się po ponownym zebraniu danych.
+                  </p>
+                </div>
+              </section>
+            )}
+
+            {!campaignDataMissing && campaigns.length > 0 && campaignsSortedBySpend.length === 0 && (
               <section>
                 <div className="text-center py-12">
                   <BarChart3 className="h-8 w-8 text-gray-400 mx-auto mb-3" />

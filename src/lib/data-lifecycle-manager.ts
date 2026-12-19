@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import logger from './logger';
 import { googleEmailContactsFromRow, googlePhoneContactsFromRow } from './google-ads-contact-metrics';
+import { wasCollectedBeforePeriodEnded, summaryPeriodEnd } from './summary-freshness';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -19,6 +20,31 @@ const supabase = createClient(
 function cacheSnapshotTime(cacheEntry: any): string {
   const t = cacheEntry?.last_updated || cacheEntry?.created_at;
   return typeof t === 'string' && !Number.isNaN(Date.parse(t)) ? t : new Date().toISOString();
+}
+
+/**
+ * True when campaign_summaries already holds a row for this week that was
+ * collected after the week ended, while the cache snapshot was taken before.
+ * Upserting the snapshot would replace complete data with a partial week.
+ */
+async function finalWeeklyRowWouldBeOverwritten(
+  clientId: string,
+  summaryDate: string,
+  platform: 'meta' | 'google',
+  snapshotTime: string
+): Promise<boolean> {
+  const periodEnd = summaryPeriodEnd('weekly', summaryDate);
+  if (!wasCollectedBeforePeriodEnded(snapshotTime, periodEnd)) return false;
+  const { data } = await supabase
+    .from('campaign_summaries')
+    .select('last_updated')
+    .eq('client_id', clientId)
+    .eq('summary_type', 'weekly')
+    .eq('summary_date', summaryDate)
+    .eq('platform', platform)
+    .limit(1);
+  const existing = data?.[0]?.last_updated as string | undefined;
+  return !!existing && !wasCollectedBeforePeriodEnded(existing, periodEnd);
 }
 
 export class DataLifecycleManager {
@@ -498,6 +524,11 @@ export class DataLifecycleManager {
       last_updated: cacheSnapshotTime(cacheEntry)
     };
 
+    if (await finalWeeklyRowWouldBeOverwritten(cacheEntry.client_id, summaryDate, platform, summary.last_updated)) {
+      logger.info(`⏭️ Keeping complete ${platform} weekly row for ${cacheEntry.client_id} ${summaryDate}; cache snapshot predates the week end`);
+      return;
+    }
+
     const { error } = await supabase
       .from('campaign_summaries')
       .upsert(summary, {
@@ -896,6 +927,11 @@ export class DataLifecycleManager {
     } else {
       // ✅ Cache has real data, use it
       summary = this.buildGoogleAdsWeeklySummary(cacheEntry, cacheData, summaryDate, dataSource);
+    }
+
+    if (summary?.last_updated && await finalWeeklyRowWouldBeOverwritten(cacheEntry.client_id, summaryDate, 'google', summary.last_updated)) {
+      logger.info(`⏭️ Keeping complete google weekly row for ${cacheEntry.client_id} ${summaryDate}; cache snapshot predates the week end`);
+      return;
     }
 
     const { error } = await supabase
