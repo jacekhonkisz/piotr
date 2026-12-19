@@ -24,6 +24,7 @@ import { mergeGoogleAdsDevicePerformanceRows } from '../lib/google-ads-device-pl
 import { useMetricsConfig } from '../lib/useMetricsConfig';
 import type { MetricSection } from '../lib/default-metrics-config';
 import { hasConfiguredColumns } from '../lib/configured-report-columns';
+import { downloadBlob } from '../lib/download-blob';
 
 // Each row carries EXACTLY one of `gender` or `ageRange` (never both) because
 // Google Ads API does not provide an age×gender cross-tab. The pie chart
@@ -434,14 +435,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `${filename}_${dateStart}_to_${dateEnd}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadBlob(blob, `${filename}_${dateStart}_to_${dateEnd}.csv`);
   };
 
   const formatCurrency = (amount: number): string => {
@@ -540,7 +534,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
         {/* Device Performance Section */}
         {sectionVisible('device_table') && (
         <div id="google-devices" className="order-3 scroll-mt-24 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
                 <h3 className="mb-0.5 text-lg font-semibold text-slate-900">Wydajność Urządzeń</h3>
                 <p className="text-xs text-slate-500">
@@ -551,7 +545,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
 
             {deviceData.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full">
+                <table className="report-table w-full">
                   <thead className="bg-slate-50">
                     <tr>
                       {visible('device_table', 'device') && <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">{label('device_table', 'device', 'Urządzenie')}</th>}
@@ -614,7 +608,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
                       </p>
                     </div>
                     <div className="overflow-x-auto">
-                      <table className="w-full">
+                      <table className="report-table w-full">
                         <thead className="bg-slate-50">
                           <tr>
                             {visible('geographic_map', 'city') && <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">{label('geographic_map', 'city', 'Miasto')}</th>}
@@ -649,7 +643,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
         {/* Demographics: age + gender */}
         {sectionVisible('demographic_breakdown') && (
         <div id="google-demographics" className="order-4 scroll-mt-24 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="mb-0.5 text-lg font-semibold text-slate-900">Wyniki demograficzne</h3>
                 <p className="text-xs text-slate-500">
@@ -658,17 +652,22 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
               </div>
               <div className="flex items-center space-x-2">
                 <span className="text-[11px] font-medium text-slate-500">Metryka:</span>
-                <select
-                  value={effectiveDemographicMetric}
-                  onChange={(e) => setDemographicMetric(e.target.value as typeof demographicMetric)}
-                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-slate-900"
-                >
-                  {demographicMetricOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {label('demographic_breakdown', option.key, option.fallback)}
-                    </option>
-                  ))}
-                </select>
+                {/* Below lg: custom-drawn select, because Safari ignores the height of a natively
+                    styled <select>; 16px text also stops iOS from zooming in on focus. */}
+                <div className="relative flex-1 lg:flex-none">
+                  <select
+                    value={effectiveDemographicMetric}
+                    onChange={(e) => setDemographicMetric(e.target.value as typeof demographicMetric)}
+                    className="h-10 w-full appearance-none rounded-md border border-slate-200 bg-white py-1 pl-3 pr-8 text-base focus:outline-none focus:ring-1 focus:ring-slate-900 lg:h-auto lg:w-auto lg:appearance-auto lg:px-2 lg:text-xs"
+                  >
+                    {demographicMetricOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {label('demographic_breakdown', option.key, option.fallback)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 lg:hidden" />
+                </div>
               </div>
             </div>
 
@@ -693,7 +692,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
         {/* Keywords — top 10 by conversions (after demographics) */}
         {sectionVisible('keyword_table') && (
         <div id="advanced-data" className="order-5 scroll-mt-24 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
                 <h3 className="mb-0.5 text-lg font-semibold text-slate-900">Słowa Kluczowe</h3>
                 <p className="text-xs text-slate-500">
@@ -704,7 +703,7 @@ const GoogleAdsTables: React.FC<GoogleAdsTablesProps> = ({ dateStart, dateEnd, c
 
             {keywordData.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full">
+                <table className="report-table w-full">
                   <thead className="bg-slate-50">
                     <tr>
                       {visible('keyword_table', 'keyword') && <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">{label('keyword_table', 'keyword', 'Słowo Kluczowe')}</th>}

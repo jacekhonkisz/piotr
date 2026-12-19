@@ -410,6 +410,11 @@ const PolandRegionMap: React.FC<PolandRegionMapProps> = ({
                             updateTooltipSideFromPathElement(e.currentTarget);
                           }}
                           onMouseLeave={() => setHoveredCode((c) => (c === v.code ? null : c))}
+                          // Touch screens have no hover: a tap toggles the region details.
+                          onClick={(e) => {
+                            updateTooltipSideFromPathElement(e.currentTarget);
+                            setHoveredCode((c) => (c === v.code ? null : v.code));
+                          }}
                         />
                       );
                     })}
@@ -519,6 +524,11 @@ const PolandRegionMap: React.FC<PolandRegionMapProps> = ({
                         else setTooltipAlignEnd(true);
                       }}
                       onMouseLeave={() => setHoveredCode(null)}
+                      onClick={() => {
+                        const path = mapAreaRef.current?.querySelector(`path[data-voiv="${CSS.escape(r.code)}"]`);
+                        if (path) updateTooltipSideFromPathElement(path);
+                        setHoveredCode((c) => (c === r.code ? null : r.code));
+                      }}
                       className="grid cursor-pointer grid-cols-[1.6rem_minmax(5.8rem,0.9fr)_minmax(4rem,1fr)_auto] items-center gap-3 rounded-xl py-0.5 transition-colors hover:bg-blue-50/50"
                     >
                       <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${idx === 0 ? 'bg-[#071842] text-white' : 'bg-blue-100 text-blue-800'}`}>

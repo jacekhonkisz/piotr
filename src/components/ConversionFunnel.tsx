@@ -210,6 +210,28 @@ const ConversionFunnel: React.FC<ConversionFunnelProps> = ({
     return null;
   }
 
+  const yoyKeyByMetric = {
+    booking_step_1: 'step1',
+    booking_step_2: 'step2',
+    booking_step_3: 'step3',
+    reservations: 'reservations',
+  } as const;
+  const isYoyBadgeHidden = (step: FunnelStepData) => {
+    const key = yoyKeyByMetric[step.key as keyof typeof yoyKeyByMetric];
+    const change = yoyChanges?.[key as keyof typeof yoyChanges];
+    const prevValue = previousYear?.[key as keyof typeof previousYear] ?? 0;
+    return (
+      change === undefined ||
+      change === -999 ||
+      step.value === 0 ||
+      prevValue === 0 ||
+      Math.abs(change ?? 0) < 0.01
+    );
+  };
+  const showYoyColumn = !!yoyChanges;
+  // On phones an all-empty comparison column only steals width from the funnel.
+  const yoyColumnHasBadges = funnelSteps.some((step) => !isYoyBadgeHidden(step));
+
   // Create funnel shape using clipPath
   const createFunnelPath = (index: number, total: number) => {
     const taperPercent = total > 1 ? 7 : 0;
@@ -245,13 +267,13 @@ const ConversionFunnel: React.FC<ConversionFunnelProps> = ({
   };
 
   return (
-    <div className={`rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${className}`}>
+    <div className={`rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-white p-3 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${className}`}>
       <div className="mb-4 text-center">
         <h3 className="text-base font-semibold text-slate-950">Konwersje online</h3>
         <p className="text-[13px] text-slate-500">Ścieżka konwersji w systemie rezerwacji</p>
       </div>
 
-      <div className="flex items-start justify-center gap-4">
+      <div className="flex items-start justify-center gap-2 sm:gap-4">
         {/* Funnel Steps Column */}
         <div className="flex w-full flex-col items-center space-y-2">
           {funnelSteps.map((step, index) => (
@@ -269,13 +291,13 @@ const ConversionFunnel: React.FC<ConversionFunnelProps> = ({
                 justifyContent: 'center'
               }}
             >
-              <div className="flex items-center justify-center space-x-3 px-8">
-                <div className={`flex-shrink-0 rounded-md bg-slate-200/25 p-2 ${step.color}`}>
+              <div className="flex min-w-0 items-center justify-center space-x-3 px-6 sm:px-8">
+                <div className={`hidden flex-shrink-0 rounded-md bg-slate-200/25 p-2 sm:block ${step.color}`}>
                   {step.icon}
                 </div>
                 <div className="text-center relative min-w-0 flex-1">
                   <div className={`truncate text-lg font-semibold leading-6 ${step.color}`}>
-                    {step.value.toLocaleString()}
+                    {step.value.toLocaleString('pl-PL')}
                   </div>
                   <div className={`truncate text-[11px] ${step.color}`}>
                     {step.label}
@@ -294,14 +316,14 @@ const ConversionFunnel: React.FC<ConversionFunnelProps> = ({
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: (funnelSteps.length + index) * 0.2 }}
-                className={`${card.bgColor} rounded-xl p-3.5 text-center shadow-sm transition-all duration-300 hover:shadow-md`}
+                className={`${card.bgColor} min-w-0 rounded-xl p-2.5 text-center shadow-sm transition-all duration-300 hover:shadow-md sm:p-3.5`}
               >
                 <div className="flex items-center justify-center space-x-2.5">
-                  <div className={`rounded-md bg-white/20 p-2 ${card.color}`}>
+                  <div className={`hidden rounded-md bg-white/20 p-2 sm:block ${card.color}`}>
                     {card.icon}
                   </div>
-                  <div className="text-center">
-                    <div className={`text-base font-semibold ${card.color}`}>
+                  <div className="min-w-0 text-center">
+                    <div className={`whitespace-nowrap text-sm font-semibold tabular-nums sm:text-base ${card.color}`}>
                       {typeof card.value === 'string' ? card.value : (card.value as number).toLocaleString()}
                     </div>
                     {renderComparisonText(
@@ -321,8 +343,8 @@ const ConversionFunnel: React.FC<ConversionFunnelProps> = ({
         </div>
 
         {/* Year-over-Year Comparison Column */}
-        {yoyChanges && (
-          <div className="flex min-w-[78px] flex-col space-y-2">
+        {showYoyColumn && (
+          <div className={`${yoyColumnHasBadges ? 'flex' : 'hidden sm:flex'} min-w-[64px] flex-col space-y-2 sm:min-w-[78px]`}>
             {funnelSteps.map((step, index) => {
               const yoyKeyByMetric = {
                 booking_step_1: 'step1',
@@ -359,7 +381,7 @@ const ConversionFunnel: React.FC<ConversionFunnelProps> = ({
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: index * 0.1 }}
-                  className="min-w-[78px] rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-[11px] font-medium text-white shadow-sm"
+                  className="min-w-[64px] rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 sm:min-w-[78px] sm:px-2 text-center text-[11px] font-medium text-white shadow-sm"
                   style={{ height: '68px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <div className="text-center">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Calendar, Clock, Download, Eye, EyeOff, BarChart3, HelpCircle, MousePointer, PhoneCall, Mail, DollarSign, Percent, Target } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { isCampaignListUnavailable } from '../lib/campaign-rows';
@@ -242,23 +242,69 @@ const getWeekNumber = (date: Date) => {
   return Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
 };
 
-// Tooltip component for explanations
-const Tooltip = ({ children, content }: { children: React.ReactNode; content: string }) => {
+// Tooltip component for explanations.
+// Hover shows it on devices with a mouse; with `tappable`, the trigger is a button that also
+// opens it on tap or keyboard focus (touch screens have no hover). The bubble wraps and is
+// capped to the viewport width so it cannot push the page sideways on a phone.
+const Tooltip = ({
+  children,
+  content,
+  tappable = false,
+  label,
+}: {
+  children: React.ReactNode;
+  content: string;
+  tappable?: boolean;
+  label?: string;
+}) => {
   const [isVisible, setIsVisible] = useState(false);
-  
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isVisible || !tappable) return;
+    const close = (event: PointerEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) setIsVisible(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [isVisible, tappable]);
+
+  // Only react to real mouse hover; synthetic mouse events after a tap would make the bubble stick.
+  const hoverProps = {
+    onPointerEnter: (e: React.PointerEvent) => {
+      if (e.pointerType === 'mouse') setIsVisible(true);
+    },
+    onPointerLeave: (e: React.PointerEvent) => {
+      if (e.pointerType === 'mouse') setIsVisible(false);
+    },
+  };
+
   return (
-    <div className="relative inline-block">
-      <div
-        onMouseEnter={() => setIsVisible(true)}
-        onMouseLeave={() => setIsVisible(false)}
-        className="cursor-help"
-      >
-        {children}
-      </div>
+    <div className="relative inline-block" ref={wrapperRef}>
+      {tappable ? (
+        <button
+          type="button"
+          {...hoverProps}
+          onClick={() => setIsVisible((v) => !v)}
+          onFocus={() => setIsVisible(true)}
+          onBlur={() => setIsVisible(false)}
+          aria-label={label || content}
+          aria-expanded={isVisible}
+          className="-m-2 flex cursor-help items-center justify-center p-2"
+        >
+          {children}
+        </button>
+      ) : (
+        <div {...hoverProps} className="cursor-help">
+          {children}
+        </div>
+      )}
       {isVisible && (
-        <div className="absolute z-50 bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-2 bg-gray-900 text-white text-xs rounded-lg shadow-lg whitespace-nowrap">
+        <div
+          role="tooltip"
+          className="absolute bottom-full right-0 z-50 mb-2 w-max max-w-[min(18rem,calc(100vw-2rem))] whitespace-normal rounded-lg bg-gray-900 px-3 py-2 text-xs text-white shadow-lg sm:left-1/2 sm:right-auto sm:-translate-x-1/2"
+        >
           {content}
-          <div className="absolute top-full left-1/2 transform -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-900"></div>
         </div>
       )}
     </div>
@@ -293,7 +339,7 @@ export const MetricCard = ({
 
   const card = (
     <div
-      className="relative min-h-[104px] rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:border-slate-300"
+      className="relative min-h-[96px] rounded-xl border border-slate-200/80 bg-white px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all sm:min-h-[104px] sm:px-4 duration-150 hover:border-slate-300"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
@@ -301,7 +347,7 @@ export const MetricCard = ({
       <div className="mb-2 flex items-start justify-between gap-3">
         <span className="text-[11px] font-medium leading-4 text-slate-500">{title}</span>
         {tooltip && (
-          <Tooltip content={tooltip}>
+          <Tooltip content={tooltip} tappable label={`${title}: wyjaśnienie`}>
             <HelpCircle className="mt-0.5 h-3.5 w-3.5 text-slate-300 transition-colors hover:text-slate-500" />
           </Tooltip>
         )}
@@ -309,7 +355,7 @@ export const MetricCard = ({
       
       {/* Main Value - large, bold, clean */}
       <div>
-        <p className="text-[1.35rem] font-semibold leading-7 text-slate-950 tabular-nums">
+        <p className="break-words text-[1.15rem] font-semibold leading-7 text-slate-950 tabular-nums sm:text-[1.35rem]">
           {value}
         </p>
       </div>
@@ -331,6 +377,8 @@ export const MetricCard = ({
     </div>
   );
 
+  // Mouse users get the tooltip when hovering the whole card (as before); on touch screens the
+  // help icon inside the card opens it on tap.
   return tooltip ? <Tooltip content={tooltip}>{card}</Tooltip> : card;
 };
 
@@ -909,7 +957,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                 </div>
               </div>
 
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,220px))] justify-start gap-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,220px))] sm:justify-start sm:gap-3">
                 {metricVisible('report_summary', 'reservations') && (
                   <MetricCard
                     title={metricLabel('report_summary', 'reservations', 'Rezerwacje')}
@@ -1313,7 +1361,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                         key={mode.id}
                         type="button"
                         onClick={() => setCampaignTableMode(mode.id)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                        className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-medium transition lg:min-h-0 lg:px-2.5 ${
                           campaignTableMode === mode.id
                             ? 'bg-slate-950 text-white shadow-sm'
                             : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
@@ -1325,13 +1373,14 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                   </div>
                 </div>
               
+                <p className="mb-1.5 text-[11px] text-slate-400 sm:hidden">Przesuń tabelę w bok, aby zobaczyć wszystkie kolumny →</p>
                 <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <div className="overflow-x-auto">
                   <table className="w-full">
                     <thead className="sticky top-0 bg-slate-50">
                       <tr>
                         {showCampaignColumn('campaign_name') && (
-                        <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">
+                        <th className="sticky left-0 z-[1] bg-slate-50 px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500 sm:static sm:z-auto">
                           {metricLabel('campaign_table', 'campaign_name', 'Nazwa Kampanii')}
                         </th>
                         )}
@@ -1399,11 +1448,12 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                             key={`${reportId}-${campaign.campaign_id}-${index}`} 
                             className="border-t border-slate-100 transition-colors hover:bg-slate-50"
                           >
+                            {/* Pinned on phones so the campaign stays identifiable while the metrics scroll sideways */}
                             {showCampaignColumn('campaign_name') && (
-                            <td className="px-4 py-2.5">
+                            <td className="sticky left-0 z-[1] min-w-[10.5rem] max-w-[13rem] bg-white px-3 py-2.5 shadow-[1px_0_0_rgba(15,23,42,0.06)] sm:static sm:z-auto sm:min-w-0 sm:max-w-none sm:px-4 sm:shadow-none">
                               <div className="flex items-center space-x-2.5">
                                 <div
-                                  className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] text-white"
+                                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] text-white"
                                   style={{
                                     backgroundColor: 
                                       index === 0 ? '#F8992B' :
@@ -1427,57 +1477,57 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                             </td>
                             )}
                             {showCampaignColumn('totalSpend') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatCurrency(campaign.spend)}
                             </td>
                             )}
                             {showCampaignColumn('totalImpressions') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatNumber(campaign.impressions)}
                             </td>
                             )}
                             {showCampaignColumn('totalClicks') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatNumber(campaign.clicks)}
                             </td>
                             )}
                             {showCampaignColumn('totalConversions') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatNumber(campaign.conversions || 0)}
                             </td>
                             )}
                             {showCampaignColumn('averageCtr') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {`${(campaign.impressions > 0 ? (campaign.clicks / campaign.impressions) * 100 : 0).toFixed(2)}%`}
                             </td>
                             )}
                             {showCampaignColumn('averageCpc') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatCurrency(campaign.clicks > 0 ? campaign.spend / campaign.clicks : 0)}
                             </td>
                             )}
                             {showCampaignColumn('reservations') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatNumber(campaign.reservations || 0)}
                             </td>
                             )}
                             {showCampaignColumn('reservation_value') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatCurrency(campaign.reservation_value || 0)}
                             </td>
                             )}
                             {showCampaignColumn('total_conversion_value') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatCurrency((campaign as any).total_conversion_value || (campaign as any).conversion_value || campaign.reservation_value || 0)}
                             </td>
                             )}
                             {showCampaignColumn('cost_per_reservation') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {formatCurrency(campaign.cost_per_reservation || ((campaign.reservations || 0) > 0 ? campaign.spend / (campaign.reservations || 1) : 0))}
                             </td>
                             )}
                             {showCampaignColumn('roas') && (
-                            <td className="px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right text-[13px] font-medium text-slate-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {`${(
                                 campaign.roas ||
                                 (campaign.spend > 0
@@ -1500,7 +1550,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                     <button
                       type="button"
                       onClick={() => setShowAllCampaigns((value) => !value)}
-                      className="text-xs font-medium text-slate-700 hover:text-slate-950"
+                      className="min-h-[36px] px-2 text-xs font-medium text-slate-700 hover:text-slate-950 lg:min-h-0"
                     >
                       {showAllCampaigns ? 'Pokaż mniej' : 'Zobacz wszystkie kampanie'}
                     </button>

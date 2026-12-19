@@ -19,6 +19,7 @@ import { useMetricsConfig } from '../lib/useMetricsConfig';
 import type { MetricSection } from '../lib/default-metrics-config';
 import { hasConfiguredColumns } from '../lib/configured-report-columns';
 import { formatPolishVoivodeshipName } from '../lib/polish-geo-display';
+import { downloadBlob } from '../lib/download-blob';
 
 interface PlacementPerformance {
   placement: string;
@@ -310,12 +311,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filename}.csv`;
-    a.click();
-    window.URL.revokeObjectURL(url);
+    downloadBlob(blob, `${filename}.csv`);
   };
 
   const formatCurrency = (value: number) => {
@@ -500,7 +496,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
             id="meta-placements"
             className="scroll-mt-24 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
                 <h3 className="mb-0.5 text-lg font-semibold text-slate-900">Najlepsze Miejsca Docelowe</h3>
                 <p className="text-xs text-slate-500">
@@ -520,7 +516,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
             {placementData.length > 0 ? (
               <div>
                 <div className="overflow-x-auto">
-                  <table className="w-full">
+                  <table className="report-table w-full">
                     <thead className="bg-slate-50 sticky top-0">
                       <tr>
                         {visible('placement_table', 'placement') && <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">{label('placement_table', 'placement', 'Miejsce Docelowe')}</th>}
@@ -632,7 +628,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
                         <p className="text-xs text-slate-500">Regiony z najwyższymi wynikami dostarczenia reklam (top 10)</p>
                       </div>
                       <div className="overflow-x-auto">
-                        <table className="w-full">
+                        <table className="report-table w-full">
                           <thead className="bg-slate-50">
                             <tr>
                               <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">
@@ -682,7 +678,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
             id="meta-demographics"
             className="scroll-mt-24 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="mb-0.5 text-lg font-semibold text-slate-900">Wyniki demograficzne</h3>
                 <p className="text-xs text-slate-500">
@@ -691,7 +687,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
                 </p>
 
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Enhanced Metric Selector */}
                 <div className="flex items-center space-x-1 rounded-lg bg-slate-100 p-0.5">
                   {visible('demographic_breakdown', 'totalSpend') && <button
@@ -762,7 +758,7 @@ const MetaAdsTables: React.FC<MetaAdsTablesProps> = ({ dateStart, dateEnd, clien
                   </div>
                   
                   <div className="overflow-x-auto">
-                    <table className="w-full">
+                    <table className="report-table w-full">
                       <thead className="bg-gray-50">
                         <tr>
                           {visible('demographic_breakdown', 'age') && <th className="px-3 py-2.5 text-left text-[11px] font-semibold text-slate-500">{label('demographic_breakdown', 'age', 'Wiek')}</th>}

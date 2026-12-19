@@ -21,6 +21,7 @@ import {
 import { UnifiedReport, UnifiedCampaign, PlatformTotals } from '../lib/unified-campaign-types';
 import AIExecutiveSummary from './AIExecutiveSummary';
 import { ctrPercentFromStats } from '../lib/ctr-from-stats';
+import { downloadBlob } from '../lib/download-blob';
 
 interface UnifiedReportViewProps {
   report: UnifiedReport;
@@ -379,15 +380,7 @@ export default function UnifiedReportView({
         filename = `Raport Reklamowy PBM - ${sanitizedClientName} - ${okresRaportu}.pdf`;
       }
       
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.style.display = 'none';
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      downloadBlob(blob, filename);
 
       console.log('✅ Unified PDF downloaded successfully');
 

@@ -17,3 +17,30 @@
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 } 
+/*
+ * Report tables on phones (< 640px): the tables scroll sideways inside their own container;
+ * keep the first column (campaign / city / device / keyword) pinned so every row stays
+ * identifiable, keep figures on one line and tighten the padding. Desktop is untouched.
+ */
+@media (max-width: 639px) {
+  .report-table th,
+  .report-table td {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    white-space: nowrap;
+  }
+  .report-table th:first-child,
+  .report-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 7.5rem;
+    max-width: 11rem;
+    white-space: normal;
+    background-color: #fff;
+    box-shadow: 1px 0 0 rgba(15, 23, 42, 0.06);
+  }
+  .report-table thead th:first-child {
+    background-color: #f8fafc;
+  }
+}
