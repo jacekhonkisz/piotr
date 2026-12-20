@@ -1504,6 +1504,10 @@ export default function DashboardPage() {
             hasData: !!json.data,
             campaignCount: json.data?.campaigns?.length || 0
           });
+          // success: false = Meta data unavailable; count it as a failed refresh (shows the warning).
+          if (!json.success) {
+            throw new Error(`Meta Ads refresh failed: ${json.error || json.debug?.reason || 'no data'}`);
+          }
           return json;
         }).catch(error => {
           console.error('❌ Meta Ads Refresh Error:', error);
