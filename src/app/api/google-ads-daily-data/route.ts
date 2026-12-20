@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleAdsDailyDataFetcher } from '../../../lib/google-ads-daily-data-fetcher';
-import { authenticateRequest, createErrorResponse } from '../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, verifyClientAccess } from '../../../lib/auth-middleware';
 import logger from '../../../lib/logger';
 
 export async function GET(request: NextRequest) {
@@ -23,6 +23,10 @@ export async function GET(request: NextRequest) {
     if (!clientId) {
       return createErrorResponse('Client ID required', 400);
     }
+
+    // Ownership check: clients may only access their own data
+    const denied = await verifyClientAccess(user, clientId);
+    if (denied) return denied;
     
     logger.info('Google Ads daily data processing', {
       clientId,
@@ -103,6 +107,10 @@ export async function POST(request: NextRequest) {
     if (!clientId) {
       return createErrorResponse('Client ID required', 400);
     }
+
+    // Ownership check: clients may only access their own data
+    const denied = await verifyClientAccess(user, clientId);
+    if (denied) return denied;
     
     logger.info('Google Ads daily data processing (POST)', {
       clientId,

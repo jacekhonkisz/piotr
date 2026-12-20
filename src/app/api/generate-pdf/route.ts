@@ -3,7 +3,7 @@ import puppeteerCore from 'puppeteer-core';
 import chromium from '@sparticuz/chromium';
 import logger from '@/lib/logger';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
-import { authenticateRequest } from '@/lib/auth-middleware';
+import { authenticateRequest, verifyClientAccess } from '@/lib/auth-middleware';
 import { isCampaignListUnavailable } from '@/lib/campaign-rows';
 import { getPdfBrandLogoDataUrl } from '@/lib/pdf-brand-logo';
 import {
@@ -7104,6 +7104,12 @@ export async function POST(request: NextRequest) {
     }
       user = authResult.user;
     logger.info('🔐 PDF generation authenticated for user:', user.email);
+
+      // Ownership check: clients may only generate PDFs for their own data.
+      // Internal callers (email scheduler) use the service role key, which
+      // authenticateRequest maps to an admin user, so they pass this check.
+      const accessDenied = await verifyClientAccess(authResult.user, clientId);
+      if (accessDenied) return accessDenied;
     } else {
       logger.info('🎨 Preview mode - skipping authentication');
     }
@@ -7602,8 +7608,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { 
         error: 'Failed to generate PDF',
-        details: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined
+        details: error instanceof Error ? error.message : 'Unknown error'
       },
       { status: 500 }
     );

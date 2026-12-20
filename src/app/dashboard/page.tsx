@@ -21,6 +21,7 @@ import {
 } from '../../lib/metric-snapshot';
 import { StandardizedDataFetcher } from '../../lib/standardized-data-fetcher';
 import {
+  CLIENT_PUBLIC_COLUMNS,
   getDefaultAdsProvider,
   hasGoogleAds,
   hasMetaAds,
@@ -182,8 +183,21 @@ export default function DashboardPage() {
   const [, setLoadingMessage] = useState('Ładowanie dashboardu...');
   const [, setLoadingProgress] = useState(0);
   const [activeAdsProvider, setActiveAdsProvider] = useState<'meta' | 'google'>('google');
-  const [loadingSafetyTimeout, setLoadingSafetyTimeout] = useState<NodeJS.Timeout | null>(null);
   const [renderKey, setRenderKey] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Request-generation guard: every load (client change, tab switch, initial
+  // load, auto-refresh) takes a new generation number; a response is applied
+  // only if no newer load has started since, so late responses for a previous
+  // client/platform can never overwrite what the user is looking at.
+  const loadGenerationRef = useRef(0);
+  const safetyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const activeAdsProviderRef = useRef<'meta' | 'google'>(activeAdsProvider);
+  activeAdsProviderRef.current = activeAdsProvider;
+  const selectedClientRef = useRef<Client | null>(selectedClient);
+  selectedClientRef.current = selectedClient;
+  const clientDataRef = useRef<ClientDashboardData | null>(clientData);
+  clientDataRef.current = clientData;
   
   // 🔧 DATA SOURCE VALIDATION: Track data source information for debugging (same as reports)
   const [dataSourceInfo, setDataSourceInfo] = useState<{
@@ -227,6 +241,7 @@ export default function DashboardPage() {
     }
     
     console.log('🔄 TAB SWITCH: Switching from', activeAdsProvider, 'to', provider);
+    const generation = ++loadGenerationRef.current;
     
     // 🔧 CRITICAL FIX: Set refreshing state BEFORE switching provider
     setRefreshingData(true);
@@ -281,6 +296,11 @@ export default function DashboardPage() {
     if (currentClient) {
       console.log('🔄 TAB SWITCH: Loading data for provider (CACHE-FIRST):', provider);
       const newData = await loadMainDashboardData(currentClient, provider, true); // ← Add cacheFirst flag
+
+      // A newer client/tab switch started meanwhile: drop this response.
+      if (generation !== loadGenerationRef.current) {
+        return;
+      }
       
       console.log('🔄 TAB SWITCH: Received data:', {
         hasData: !!newData,
@@ -293,25 +313,18 @@ export default function DashboardPage() {
         expectedForGoogle: provider === 'google' ? 'Should be 15800 spend, 7400 clicks' : 'N/A'
       });
     
-      if (newData && clientData) {
-        // 🔧 CRITICAL FIX: Update clientData immediately with new data
-        const updatedClientData = {
-          ...clientData,
+      if (newData) {
+        // 🔧 CRITICAL FIX: Update clientData immediately with new data.
+        // Functional update: never spread a stale `clientData` closure.
+        setClientData(prev => prev ? {
+          ...prev,
           campaigns: newData.campaigns || [],
           stats: newData.stats,
           conversionMetrics: newData.conversionMetrics,
+          dynamicMetricValues: newData.dynamicMetricValues,
           debug: newData.debug,
           lastUpdated: (newData as any).lastUpdated || new Date().toISOString()
-        };
-        
-        console.log('🔄 TAB SWITCH: Setting updated client data:', {
-          hasStats: !!updatedClientData.stats,
-          statsSpend: updatedClientData.stats?.totalSpend,
-          debugSource: updatedClientData.debug?.source,
-          provider: provider
-        });
-        
-        setClientData(updatedClientData);
+        } : prev);
         setDataSource(newData.debug?.source || 'unknown');
         
         // 🔧 FIX: Update dataSourceInfo for the new provider
@@ -380,11 +393,14 @@ export default function DashboardPage() {
 
   const handleClientChange = async (client: Client) => {
     console.log('🚀 DASHBOARD: handleClientChange called for client:', client.id);
+    const generation = ++loadGenerationRef.current;
+    const isCurrent = () => generation === loadGenerationRef.current && mountedRef.current;
     
     // 🔧 CRITICAL FIX: Reset ALL loading states BEFORE switching clients
     // This prevents any blocking from previous operations
     loadingRef.current = false;
     setRefreshingData(false);
+    setLoadError(null);
     
     // 🔧 CRITICAL FIX: Clear API call trackers to ensure fresh data load
     if ((window as any).apiCallTracker) {
@@ -402,18 +418,19 @@ export default function DashboardPage() {
     setLoadingProgress(25);
     
     // Clear any existing safety timeout
-    if (loadingSafetyTimeout) {
-      clearTimeout(loadingSafetyTimeout);
+    if (safetyTimeoutRef.current) {
+      clearTimeout(safetyTimeoutRef.current);
     }
     
     // Set safety timeout to prevent infinite loading (20 seconds max)
-    const safetyTimeout = setTimeout(() => {
+    safetyTimeoutRef.current = setTimeout(() => {
+      safetyTimeoutRef.current = null;
+      if (!isCurrent()) return;
       console.warn('⚠️ SAFETY TIMEOUT: Force stopping loading after 20 seconds');
       setLoading(false);
       setLoadingMessage('Timeout - spróbuj ponownie');
       setLoadingProgress(0);
     }, 20000);
-    setLoadingSafetyTimeout(safetyTimeout);
     
     const defaultProvider = getDefaultAdsProvider(client, reportFlags);
     console.log('🔍 CLIENT TAB SELECTION:', {
@@ -433,6 +450,7 @@ export default function DashboardPage() {
       
       // Load data for the new client
       const mainDashboardData = await loadMainDashboardData(client, defaultProvider);
+      if (!isCurrent()) return;
       
       setLoadingMessage('Ładowanie raportów...');
       setLoadingProgress(75);
@@ -443,6 +461,7 @@ export default function DashboardPage() {
         .eq('client_id', client.id)
         .order('generated_at', { ascending: false })
         .limit(10);
+      if (!isCurrent()) return;
 
       setLoadingMessage('Finalizowanie...');
       setLoadingProgress(90);
@@ -484,44 +503,42 @@ export default function DashboardPage() {
       setLoadingProgress(100);
       setLoadingMessage('Gotowe!');
       
+      // Clear safety timeout on successful completion
+      if (safetyTimeoutRef.current) {
+        clearTimeout(safetyTimeoutRef.current);
+        safetyTimeoutRef.current = null;
+      }
+
       // Small delay to show completion
       setTimeout(() => {
+        if (!isCurrent()) return;
         setLoading(false);
         setLoadingMessage('Ładowanie dashboardu...');
         setLoadingProgress(0);
-        
-        // Clear safety timeout on successful completion
-        if (loadingSafetyTimeout) {
-          clearTimeout(loadingSafetyTimeout);
-          setLoadingSafetyTimeout(null);
-        }
       }, 500);
     } catch (error) {
       console.error('Error loading client data:', error);
+      if (!isCurrent()) return;
       setLoadingMessage('Błąd ładowania danych');
+      setLoadError('Nie udało się wczytać danych klienta. Spróbuj ponownie.');
+
+      // Clear safety timeout on error completion
+      if (safetyTimeoutRef.current) {
+        clearTimeout(safetyTimeoutRef.current);
+        safetyTimeoutRef.current = null;
+      }
       
       // Ensure loading state is always resolved
       setTimeout(() => {
+        if (!isCurrent()) return;
         setLoading(false);
         setLoadingMessage('Ładowanie dashboardu...');
         setLoadingProgress(0);
-        
-        // Clear safety timeout on error completion
-        if (loadingSafetyTimeout) {
-          clearTimeout(loadingSafetyTimeout);
-          setLoadingSafetyTimeout(null);
-        }
       }, 2000);
     }
   };
 
   const getCacheKey = () => `dashboard_cache_${user?.email || 'anonymous'}_${selectedClient?.id || 'default'}_v4`;
-
-  // Note: Smart caching is now handled by the API layer, no need for localStorage
-  const saveToCache = (_data: ClientDashboardData, _source: 'cache' | 'stale-cache' | 'live-api-cached' | 'database') => {
-    // Smart caching is now handled by the API - this function is kept for compatibility
-    console.log('📦 Smart caching handled by API, skipping localStorage cache');
-  };
 
   const clearCache = () => {
     localStorage.removeItem(getCacheKey());
@@ -542,15 +559,17 @@ export default function DashboardPage() {
   useEffect(() => {
     mountedRef.current = true;
     return () => {
+      // Runs on unmount only (no deps), so it can never reset refs mid-load.
       mountedRef.current = false;
       loadingRef.current = false;
       
       // Clear safety timeout on unmount
-      if (loadingSafetyTimeout) {
-        clearTimeout(loadingSafetyTimeout);
+      if (safetyTimeoutRef.current) {
+        clearTimeout(safetyTimeoutRef.current);
+        safetyTimeoutRef.current = null;
       }
     };
-  }, [loadingSafetyTimeout]);
+  }, []);
 
   useEffect(() => {
     if (loadingRef.current || authLoading || !user) {
@@ -565,6 +584,7 @@ export default function DashboardPage() {
         if (!profile && user) {
           setDashboardInitialized(true);
           setLoading(false);
+          setLoadError('Nie udało się wczytać profilu użytkownika. Odśwież stronę.');
         }
       }, 2000);
       return () => clearTimeout(timeout);
@@ -591,7 +611,7 @@ export default function DashboardPage() {
     return;
   }, [user, profile, dashboardInitialized, authLoading]);
 
-  const loadClientDashboardWithCache = async () => {
+  const loadClientDashboardWithCache = async (options: { preserveProvider?: boolean } = {}) => {
     console.log('🚀 DASHBOARD: loadClientDashboardWithCache called');
     if (loadingRef.current) {
       console.log('⚠️ DASHBOARD: Loading already in progress, returning');
@@ -637,7 +657,7 @@ export default function DashboardPage() {
       
       // No valid cache, load fresh data
       console.log('🔄 DASHBOARD: No valid cache, loading fresh data');
-      await loadClientDashboard();
+      await loadClientDashboard(options);
     } catch (error) {
       console.error('Error loading dashboard with cache:', error);
       setLoading(false);
@@ -646,49 +666,80 @@ export default function DashboardPage() {
     }
   };
 
-  const loadClientDashboard = async () => {
+  const loadClientDashboard = async (options: { preserveProvider?: boolean } = {}) => {
     console.log('🚀 DASHBOARD: loadClientDashboard called');
+    const generation = ++loadGenerationRef.current;
+    const isCurrent = () => generation === loadGenerationRef.current && mountedRef.current;
+    const fail = (message: string) => {
+      if (!isCurrent()) return;
+      setLoadError(message);
+      setLoading(false);
+    };
     try {
-      if (!user!.email) {
+      if (!user?.email) {
+        fail('Brak adresu e-mail w sesji. Zaloguj się ponownie.');
         return;
       }
       
-      let clientData;
-      let clientError;
+      let clientData: Client | null = null;
+      let clientError: unknown = null;
       
-      if (user!.role === 'admin') {
-        // For admin users, get all clients and use the selected client or first one
-        const { data: clients, error: error } = await supabase
-          .from('clients')
-          .select('*')
-          .eq('admin_id', user!.id);
-        
-        clientError = error;
-        
-        if (clients && clients.length > 0) {
-          // Use selected client or first client
-          clientData = selectedClient || clients[0];
+      // `user` is the Supabase auth user (its role is always "authenticated");
+      // the app role lives in the profile.
+      if (profile?.role === 'admin') {
+        // Keep the client the admin is looking at (selected or currently shown).
+        const currentClient = selectedClientRef.current || clientDataRef.current?.client || null;
+        if (currentClient) {
+          clientData = currentClient;
+        } else {
+          // For admin users, get their clients and use the first one
+          const { data: clients, error } = await supabase
+            .from('clients')
+            .select(CLIENT_PUBLIC_COLUMNS)
+            .eq('admin_id', user.id)
+            .order('name');
+          
+          clientError = error;
+          clientData = (clients?.[0] as unknown as Client | undefined) ?? null;
         }
       } else {
         // For regular users, get their specific client
         const { data, error } = await supabase
           .from('clients')
-          .select('*')
-          .eq('email', user!.email)
+          .select(CLIENT_PUBLIC_COLUMNS)
+          .eq('email', user.email)
           .single();
         
-        clientData = data;
+        clientData = (data as unknown as Client | null) ?? null;
         clientError = error;
       }
 
+      if (!isCurrent()) return;
+
       if (clientError || !clientData) {
+        console.error('Error loading dashboard client:', clientError);
+        fail(
+          profile?.role === 'admin'
+            ? 'Nie znaleziono żadnego klienta. Dodaj klienta w panelu administracyjnym.'
+            : 'Nie znaleziono danych klienta powiązanych z tym kontem.'
+        );
         return;
       }
 
-      const defaultProvider = getDefaultAdsProvider(clientData, reportFlags);
-      setActiveAdsProvider(defaultProvider);
+      // Auto-refresh keeps the platform tab the user is on (if still available).
+      const currentProvider = activeAdsProviderRef.current;
+      const currentProviderAvailable =
+        currentProvider === 'meta'
+          ? hasMetaAds(clientData, reportFlags)
+          : hasGoogleAds(clientData, reportFlags);
+      const provider =
+        options.preserveProvider && currentProviderAvailable
+          ? currentProvider
+          : getDefaultAdsProvider(clientData, reportFlags);
+      setActiveAdsProvider(provider);
 
-      const mainDashboardData = await loadMainDashboardData(clientData, defaultProvider);
+      const mainDashboardData = await loadMainDashboardData(clientData, provider);
+      if (!isCurrent()) return;
       
       // Get reports
       const { data: reports, error: reportsError } = await supabase
@@ -697,6 +748,8 @@ export default function DashboardPage() {
         .eq('client_id', clientData.id)
         .order('generated_at', { ascending: false })
         .limit(10);
+
+      if (!isCurrent()) return;
 
       if (reportsError) {
         console.error('Error fetching reports:', reportsError);
@@ -729,171 +782,23 @@ export default function DashboardPage() {
 
       setClientData(dashboardData);
       setDataSource('live-api-cached');
+      setLoadError(null);
       setLoading(false); // 🔧 FIX: Properly set loading to false
       
       // Force re-render to ensure display updates
       setRenderKey(prev => prev + 1);
       
-      fetchPreviousYearComparisonSnapshot(clientData);
-      fetchPreviousMonthComparisonSnapshot(clientData);
+      fetchPreviousYearComparisonSnapshot(clientData, provider);
+      fetchPreviousMonthComparisonSnapshot(clientData, provider);
       
       // Note: Smart caching is now handled by the API, no need for localStorage cache
     } catch (error) {
       console.error('Error loading client dashboard:', error);
-      setLoading(false); // 🔧 FIX: Set loading to false on error too
+      fail('Nie udało się wczytać danych dashboardu. Spróbuj ponownie.'); // 🔧 FIX: Set loading to false on error too
       // 🔧 FIX: Remove potential loop - don't call another load function
       // await loadClientDashboardFromDatabase();
     }
   };
-
-  const loadClientDashboardFromDatabase = async () => {
-    try {
-      if (!user!.email) {
-        return;
-      }
-      
-      let clientData;
-      let clientError;
-      
-      if (user!.role === 'admin') {
-        // For admin users, get all clients and use the selected client or first one
-        const { data: clients, error: error } = await supabase
-          .from('clients')
-          .select('*')
-          .eq('admin_id', user!.id);
-        
-        clientError = error;
-        
-        if (clients && clients.length > 0) {
-          // Use selected client or first client
-          clientData = selectedClient || clients[0];
-        }
-      } else {
-        // For regular users, get their specific client
-        const { data, error } = await supabase
-          .from('clients')
-          .select('*')
-          .eq('email', user!.email)
-          .single();
-        
-        clientData = data;
-        clientError = error;
-      }
-
-      if (clientError || !clientData) {
-        return;
-      }
-
-      // Get past months data (exclude current month)
-      const today = new Date();
-      // Use UTC to avoid timezone issues
-      const startOfCurrentMonth = new Date(Date.UTC(today.getFullYear(), today.getMonth(), 1));
-      const startOfCurrentMonthStr = startOfCurrentMonth.toISOString().split('T')[0];
-      
-      console.log('📅 Loading past months data (before:', startOfCurrentMonthStr, ')');
-      
-      // Get campaigns from past months only
-      const { data: pastCampaigns, error: campaignsError } = await supabase
-        .from('campaigns')
-        .select('*')
-        .eq('client_id', clientData.id)
-        .lt('date_range_start', startOfCurrentMonthStr) // Only past months
-        .order('date_range_start', { ascending: false })
-        .limit(50);
-
-      if (campaignsError) {
-        console.error('Error fetching past campaigns:', campaignsError);
-        return;
-      }
-
-      // Get reports
-      const { data: reports, error: reportsError } = await supabase
-        .from('reports')
-        .select('*')
-        .eq('client_id', clientData.id)
-        .order('generated_at', { ascending: false })
-        .limit(10);
-
-      if (reportsError) {
-        console.error('Error fetching reports:', reportsError);
-        return;
-      }
-
-      // Canonical contract v1 (Meta): clicks = inline_link_clicks ?? clicks.
-      // Matches Meta Business Suite "Link clicks" — what clients see in Ads Manager.
-      const stats = (pastCampaigns || []).reduce((acc, campaign: any) => {
-        acc.totalSpend += campaign.spend || 0;
-        acc.totalImpressions += campaign.impressions || 0;
-        acc.totalClicks += Number(campaign.inline_link_clicks ?? campaign.clicks ?? 0);
-        acc.totalConversions += campaign.conversions || 0;
-        return acc;
-      }, {
-        totalSpend: 0,
-        totalImpressions: 0,
-        totalClicks: 0,
-        totalConversions: 0,
-        averageCtr: 0,
-        averageCpc: 0
-      });
-
-      if (stats.totalImpressions > 0) {
-        stats.averageCtr = (stats.totalClicks / stats.totalImpressions) * 100;
-      }
-      if (stats.totalClicks > 0) {
-        stats.averageCpc = stats.totalSpend / stats.totalClicks;
-      }
-
-      // Create conversion metrics from past campaigns
-      const conversionMetrics = (pastCampaigns || []).reduce((acc, campaign: any) => {
-        acc.click_to_call += campaign.click_to_call || 0;
-        acc.ad_calls += campaign.ad_calls || 0;
-        acc.email_contacts += campaign.email_contacts || 0;
-        acc.booking_step_1 += campaign.booking_step_1 || 0;
-        acc.reservations += campaign.reservations || 0;
-        acc.reservation_value += campaign.reservation_value || 0;
-        acc.booking_step_2 += campaign.booking_step_2 || 0;
-        acc.booking_step_3 += campaign.booking_step_3 || 0;
-        acc.roas += campaign.roas || 0;
-        acc.cost_per_reservation += campaign.cost_per_reservation || 0;
-        return acc;
-      }, {
-        click_to_call: 0,
-        ad_calls: 0,
-        email_contacts: 0,
-        booking_step_1: 0,
-        reservations: 0,
-        reservation_value: 0,
-        roas: 0,
-        cost_per_reservation: 0,
-        booking_step_2: 0,
-        booking_step_3: 0
-      });
-
-      const finalDashboardData = {
-        client: clientData,
-        reports: reports || [],
-        campaigns: pastCampaigns || [],
-        stats: stats,
-        conversionMetrics: conversionMetrics
-      };
-
-      setClientData(finalDashboardData);
-      setDataSource('database');
-      saveToCache(finalDashboardData, 'database');
-      
-      // Force re-render to ensure display updates
-      setRenderKey(prev => prev + 1);
-      
-      console.log('📊 Loaded past months data:', {
-        campaigns: pastCampaigns?.length || 0,
-        totalSpend: stats.totalSpend,
-        totalClicks: stats.totalClicks
-      });
-    } catch (error) {
-      console.error('Error loading client dashboard from database:', error);
-    }
-  };
-
 
   const loadMainDashboardData = async (
     currentClient: any, 
@@ -1395,6 +1300,8 @@ export default function DashboardPage() {
     setLoadingMessage('Odświeżanie danych z API...');
     setLoadingProgress(25);
     console.log('✅ REFRESH STARTED');
+    const generation = ++loadGenerationRef.current;
+    const refreshProvider = activeAdsProvider;
     
     try {
       // Clear localStorage cache
@@ -1552,7 +1459,11 @@ export default function DashboardPage() {
       // Clear localStorage cache to force fresh load
       clearCache();
       
-      const freshData = await loadMainDashboardData(currentClient, activeAdsProvider, false);
+      const freshData = await loadMainDashboardData(currentClient, refreshProvider, false);
+      // Client or platform changed while refreshing: drop this response.
+      if (generation !== loadGenerationRef.current || !mountedRef.current) {
+        return;
+      }
       setClientData(prev => ({
         ...prev!,
         campaigns: freshData.campaigns || prev?.campaigns || [],
@@ -1563,8 +1474,8 @@ export default function DashboardPage() {
         validation: freshData.validation || prev?.validation,
         lastUpdated: new Date().toISOString()
       }));
-      fetchPreviousYearComparisonSnapshot(currentClient, activeAdsProvider);
-      fetchPreviousMonthComparisonSnapshot(currentClient, activeAdsProvider);
+      fetchPreviousYearComparisonSnapshot(currentClient, refreshProvider);
+      fetchPreviousMonthComparisonSnapshot(currentClient, refreshProvider);
       setRenderKey(prev => prev + 1);
       
       setLoadingMessage('Dane odświeżone pomyślnie');
@@ -1577,6 +1488,7 @@ export default function DashboardPage() {
       }, 1000);
     } catch (error) {
       console.error('Error refreshing data:', error);
+      if (generation !== loadGenerationRef.current) return;
       // Don't zero out data on error - keep existing data
       setLoadingMessage('Błąd podczas odświeżania - dane nie zostały zmienione');
       setRefreshingData(false);
@@ -1596,21 +1508,13 @@ export default function DashboardPage() {
     }
   }, [user, profile, dashboardInitialized, authLoading]);
 
-  // Cleanup timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (loadingSafetyTimeout) {
-        clearTimeout(loadingSafetyTimeout);
-      }
-    };
-  }, [loadingSafetyTimeout]);
-
   // Auto-refresh every 5 minutes when not loading
   useEffect(() => {
     if (!loading && !refreshingData && clientData) {
       const interval = setInterval(() => {
         console.log('🔄 Auto-refresh triggered');
-        loadClientDashboardWithCache();
+        // Keep the client and platform tab the user is currently viewing.
+        loadClientDashboardWithCache({ preserveProvider: true });
       }, 5 * 60 * 1000); // 5 minutes
 
       return () => clearInterval(interval);
@@ -1821,15 +1725,19 @@ export default function DashboardPage() {
               Brak danych do wyświetlenia
             </h3>
             <p className="text-gray-500 mb-8 max-w-md mx-auto">
-              Nie znaleziono danych dla wybranego klienta lub okresu.
+              {loadError || 'Nie znaleziono danych dla wybranego klienta lub okresu.'}
             </p>
             <button
               type="button"
               onClick={(e) => {
-                console.log('🔴 RETRY BUTTON CLICKED');
                 e.preventDefault();
                 e.stopPropagation();
-                refreshLiveData();
+                if (activeClient) {
+                  refreshLiveData();
+                } else {
+                  setLoadError(null);
+                  loadClientDashboardWithCache();
+                }
               }}
               className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-medium transition-colors"
             >

@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     // Generate the interactive PDF first
     logger.info('🔄 Generating interactive PDF for client:', client.name);
     
-    const pdfResponse = await fetch('/api/generate-pdf', {
+    const pdfResponse = await fetch(`${request.nextUrl.origin}/api/generate-pdf`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticateRequest, createErrorResponse } from '../../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, requireAdmin } from '../../../../lib/auth-middleware';
 import { createClient } from '@supabase/supabase-js';
 
 // Disable caching for this route
@@ -19,7 +19,9 @@ export async function GET(request: NextRequest) {
       return createErrorResponse('Unauthorized', 401);
     }
 
-    const user = authResult.user;
+    if (!requireAdmin(authResult.user)) {
+      return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
+    }
 
     // Get Meta system user token from settings table
     const { data: settings, error } = await supabase
@@ -34,11 +36,6 @@ export async function GET(request: NextRequest) {
     }
 
     const tokenValue = settings?.value || '';
-    console.log('📤 API returning Meta token:', {
-      hasToken: !!tokenValue,
-      tokenLength: tokenValue?.length,
-      tokenPreview: tokenValue ? tokenValue.substring(0, 20) + '...' : 'empty'
-    });
 
     return NextResponse.json(
       {

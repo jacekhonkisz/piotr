@@ -3,6 +3,7 @@ import { MetaAPIServiceOptimized } from './meta-api-optimized';
 import logger from './logger';
 import { getCurrentWeekInfo, parseWeekPeriodId, isCurrentWeekPeriod } from './week-utils';
 import { enhanceCampaignsWithConversions, aggregateConversionMetrics } from './meta-actions-parser';
+import { waitUntil } from '@vercel/functions';
 
 // Create Supabase client - only used server-side
 const supabaseClient = (() => {
@@ -150,10 +151,12 @@ export async function fetchFreshCurrentMonthData(client: any) {
       }
       
     } catch (insightError) {
+      // getCampaignInsights throws on API failure / incomplete pagination. Never
+      // continue with an empty list: that would cache all-zero current-month data.
       logger.error('❌ Error fetching campaign insights:', insightError);
       apiErrorOccurred = true;
       apiErrorMessage = insightError instanceof Error ? insightError.message : 'Unknown error';
-      campaignInsights = [];
+      throw new Error(`Meta API error - refusing to cache zero data: ${apiErrorMessage}`);
     }
 
     // Also get basic campaign list (for campaign names and status)
@@ -308,6 +311,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
       .from('daily_kpi_data')
       .select('*')
       .eq('client_id', client.id)
+      .eq('data_source', 'meta_api') // Meta rows only: Google rows share this table
       .gte('date', currentMonth.startDate)
       .lte('date', currentMonth.endDate);
 
@@ -683,7 +687,7 @@ export async function fetchFreshCurrentMonthData(client: any) {
 
     // Cache the data for future requests
     try {
-      await supabase
+      const { error: cacheWriteError } = await supabase
         .from('current_month_cache')
         .upsert({
           client_id: client.id,
@@ -693,6 +697,9 @@ export async function fetchFreshCurrentMonthData(client: any) {
         }, {
           onConflict: 'client_id,period_id'
         });
+      if (cacheWriteError) {
+        throw cacheWriteError;
+      }
       
       logger.info('💾 Fresh data cached successfully');
       logger.info('💾 Cached stats:', {
@@ -779,6 +786,14 @@ async function refreshCacheInBackground(clientId: string, periodId: string, plat
       }
     } else {
       freshData = await fetchFreshCurrentMonthData(clientData);
+    }
+
+    // Fresh data was written: drop the stale in-memory copy.
+    try {
+      const { memoryCache, CacheKeys } = await import('./memory-cache');
+      memoryCache.delete(CacheKeys.smartCache(clientId, periodId, platform));
+    } catch (err) {
+      logger.warn('⚠️ Failed to invalidate memory cache after background refresh:', err);
     }
     
     logger.info('✅ Background cache refresh completed for:', { 
@@ -996,9 +1011,12 @@ async function executeSmartCacheRequest(clientId: string, currentMonth: any, for
           if (ENABLE_BACKGROUND_REFRESH) {
             logger.info('⚠️ Cache is stale, returning stale data instantly + refreshing in background');
             
-            // Refresh in background (non-blocking)
-            refreshCacheInBackground(clientId, currentMonth.periodId, platform).catch((err: any) => 
-              logger.info('⚠️ Background refresh failed:', err)
+            // Refresh in background (non-blocking). waitUntil keeps the serverless
+            // function alive until the refresh finishes instead of freezing it mid-write.
+            waitUntil(
+              refreshCacheInBackground(clientId, currentMonth.periodId, platform).catch((err: any) =>
+                logger.warn('⚠️ Background refresh failed:', err)
+              )
             );
           } else {
             logger.info('⚠️ Cache is stale, returning stale data (background refresh DISABLED)');
@@ -1061,7 +1079,7 @@ async function executeSmartCacheRequest(clientId: string, currentMonth: any, for
   
   // Store fresh data in cache
   try {
-    await supabase
+    const { error: cacheWriteError } = await supabase
       .from(cacheTable)
       .upsert({
         client_id: clientId,
@@ -1071,9 +1089,22 @@ async function executeSmartCacheRequest(clientId: string, currentMonth: any, for
       }, {
         onConflict: 'client_id,period_id'
       });
-    logger.info(`✅ Fresh ${platform} data cached successfully`);
+    if (cacheWriteError) {
+      logger.error(`❌ Failed to cache fresh ${platform} data:`, cacheWriteError);
+    } else {
+      logger.info(`✅ Fresh ${platform} data cached successfully`);
+    }
   } catch (cacheError) {
-    logger.info('⚠️ Failed to cache fresh data:', cacheError);
+    logger.error('❌ Failed to cache fresh data:', cacheError);
+  }
+
+  // Drop the in-memory copy so this instance doesn't keep serving the
+  // pre-refresh numbers for up to its 10-minute TTL.
+  try {
+    const { memoryCache, CacheKeys } = await import('./memory-cache');
+    memoryCache.delete(CacheKeys.smartCache(clientId, currentMonth.periodId, platform));
+  } catch (err) {
+    logger.warn('⚠️ Failed to invalidate memory cache:', err);
   }
   
   return {
@@ -1107,12 +1138,23 @@ export async function fetchFreshCurrentWeekData(client: any, targetWeek?: any) {
   try {
     // ✅ FIX: Use getCampaignInsights for weekly data with actions parsing
     logger.info('🔄 Fetching weekly campaign insights with actions array...');
-    const rawCampaignInsights = await metaService.getCampaignInsights(
-      adAccountId,
-      currentWeek.startDate!,
-      currentWeek.endDate!,
-      0 // No time increment
-    );
+    let rawCampaignInsights: any[];
+    try {
+      rawCampaignInsights = await metaService.getCampaignInsights(
+        adAccountId,
+        currentWeek.startDate!,
+        currentWeek.endDate!,
+        0 // No time increment
+      );
+    } catch (insightError) {
+      // Zero guard: an API failure must never become an all-zero week in the cache.
+      const message = insightError instanceof Error ? insightError.message : 'Unknown error';
+      logger.error(`🚫 REFUSING TO CACHE weekly data: Meta API error: ${message}`);
+      throw new Error(`Meta API error - refusing to cache zero weekly data: ${message}`);
+    }
+    if (!Array.isArray(rawCampaignInsights)) {
+      throw new Error('Meta API returned a non-array campaign insights payload - refusing to cache weekly data');
+    }
     
     // ✅ FIX: Parse actions array IMMEDIATELY after fetching
     const { loadClientConversionMappings } = await import('./client-conversion-mappings-server');
@@ -1233,6 +1275,7 @@ export async function fetchFreshCurrentWeekData(client: any, targetWeek?: any) {
         .from('daily_kpi_data')
         .select('*')
         .eq('client_id', client.id)
+        .eq('data_source', 'meta_api') // Meta rows only: Google rows share this table
         .gte('date', currentWeek.startDate)
         .lte('date', currentWeek.endDate);
 
@@ -1556,9 +1599,12 @@ async function executeSmartWeeklyCacheRequest(clientId: string, targetWeek: any,
           if (ENABLE_BACKGROUND_REFRESH) {
             logger.info('⚠️ Weekly cache is stale, returning stale data + refreshing in background');
             
-            // Refresh in background
-            refreshWeeklyCacheInBackground(clientId, targetWeek.periodId).catch((err: any) => 
-              logger.info('⚠️ Weekly background refresh failed:', err)
+            // Refresh in background; waitUntil keeps the serverless function alive
+            // until the refresh finishes.
+            waitUntil(
+              refreshWeeklyCacheInBackground(clientId, targetWeek.periodId).catch((err: any) =>
+                logger.warn('⚠️ Weekly background refresh failed:', err)
+              )
             );
           } else {
             logger.info('⚠️ Weekly cache is stale, returning stale data (background refresh DISABLED)');
@@ -1611,7 +1657,7 @@ async function executeSmartWeeklyCacheRequest(clientId: string, targetWeek: any,
   
   // Store fresh data in weekly cache
   try {
-    await supabase
+    const { error: cacheWriteError } = await supabase
       .from('current_week_cache')
       .upsert({
         client_id: clientId,
@@ -1621,9 +1667,13 @@ async function executeSmartWeeklyCacheRequest(clientId: string, targetWeek: any,
       }, {
         onConflict: 'client_id,period_id'
       });
-    logger.info('✅ Fresh weekly data cached successfully');
+    if (cacheWriteError) {
+      logger.error('❌ Failed to cache fresh weekly data:', cacheWriteError);
+    } else {
+      logger.info('✅ Fresh weekly data cached successfully');
+    }
   } catch (cacheError) {
-    logger.info('⚠️ Failed to cache fresh weekly data:', cacheError);
+    logger.error('❌ Failed to cache fresh weekly data:', cacheError);
   }
   
   return {
@@ -1679,7 +1729,7 @@ async function refreshWeeklyCacheInBackground(clientId: string, periodId: string
     const freshData = await fetchFreshCurrentWeekData(clientData);
     
     // Update cache
-    await supabase
+    const { error: cacheWriteError } = await supabase
       .from('current_week_cache')
       .upsert({
         client_id: clientId,
@@ -1689,6 +1739,9 @@ async function refreshWeeklyCacheInBackground(clientId: string, periodId: string
       }, {
         onConflict: 'client_id,period_id'
       });
+    if (cacheWriteError) {
+      throw new Error(`Failed to write current_week_cache: ${cacheWriteError.message}`);
+    }
 
     logger.info(`✅ Weekly background refresh completed for ${clientId}`);
     

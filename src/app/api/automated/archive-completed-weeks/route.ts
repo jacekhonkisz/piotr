@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { DataLifecycleManager } from '../../../../lib/data-lifecycle-manager';
 import logger from '../../../../lib/logger';
 import { verifyCronAuth, createUnauthorizedResponse } from '../../../../lib/cron-auth';
+import { requireAdminAuth } from '../../../../lib/admin-auth';
 
 export async function GET(request: NextRequest) {
   // 🔒 SECURITY: Verify cron authentication
@@ -15,8 +16,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   // 🔒 SECURITY: Verify cron authentication
-  if (!verifyCronAuth(request)) {
-    return createUnauthorizedResponse();
+  // Cron secret OR an admin session (manual buttons on /admin/data-lifecycle).
+  const adminGuard = await requireAdminAuth(request);
+  if (!adminGuard.authorized) {
+    return adminGuard.response;
   }
   const startTime = Date.now();
   

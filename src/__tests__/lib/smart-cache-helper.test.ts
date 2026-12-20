@@ -1,5 +1,8 @@
 /**
- * Tests for smart cache helper functions
+ * @jest-environment node
+ *
+ * Tests for smart cache helper functions. Runs in the node environment: the
+ * module is server-only (supabase-js / @vercel/functions need TextEncoder).
  */
 
 import { isCacheFresh, getCurrentMonthInfo } from '../../lib/smart-cache-helper';
@@ -77,7 +80,7 @@ describe('Smart Cache Helper', () => {
     });
 
     it('should return correct month info for January', () => {
-      const januaryDate = new Date('2024-01-15T12:00:00Z');
+      const januaryDate = new Date(2024, 0, 15, 12);
       jest.setSystemTime(januaryDate);
       
       const result = getCurrentMonthInfo();
@@ -86,13 +89,12 @@ describe('Smart Cache Helper', () => {
       expect(result.month).toBe(1);
       expect(result.periodId).toBe('2024-01');
       expect(result.startDate).toBe('2024-01-01');
-      // endDate is calculated using new Date(year, month, 0) which gives last day of previous month
-      // The actual implementation seems to return one day less
-      expect(result.endDate).toBe('2024-01-30');
+      // endDate is the real last day of the month (UTC month boundaries)
+      expect(result.endDate).toBe('2024-01-31');
     });
 
     it('should return correct month info for December', () => {
-      const decemberDate = new Date('2024-12-25T12:00:00Z');
+      const decemberDate = new Date(2024, 11, 25, 12);
       jest.setSystemTime(decemberDate);
       
       const result = getCurrentMonthInfo();
@@ -101,11 +103,11 @@ describe('Smart Cache Helper', () => {
       expect(result.month).toBe(12);
       expect(result.periodId).toBe('2024-12');
       expect(result.startDate).toBe('2024-12-01');
-      expect(result.endDate).toBe('2024-12-30');
+      expect(result.endDate).toBe('2024-12-31');
     });
 
     it('should return correct month info for February in leap year', () => {
-      const februaryLeapYear = new Date('2024-02-15T12:00:00Z');
+      const februaryLeapYear = new Date(2024, 1, 15, 12);
       jest.setSystemTime(februaryLeapYear);
       
       const result = getCurrentMonthInfo();
@@ -114,11 +116,11 @@ describe('Smart Cache Helper', () => {
       expect(result.month).toBe(2);
       expect(result.periodId).toBe('2024-02');
       expect(result.startDate).toBe('2024-02-01');
-      expect(result.endDate).toBe('2024-02-28'); // Leap year (but implementation returns one day less)
+      expect(result.endDate).toBe('2024-02-29'); // Leap year
     });
 
     it('should return correct month info for February in non-leap year', () => {
-      const februaryNonLeapYear = new Date('2023-02-15T12:00:00Z');
+      const februaryNonLeapYear = new Date(2023, 1, 15, 12);
       jest.setSystemTime(februaryNonLeapYear);
       
       const result = getCurrentMonthInfo();
@@ -127,13 +129,13 @@ describe('Smart Cache Helper', () => {
       expect(result.month).toBe(2);
       expect(result.periodId).toBe('2023-02');
       expect(result.startDate).toBe('2023-02-01');
-      expect(result.endDate).toBe('2023-02-27'); // Non-leap year (but implementation returns one day less)
+      expect(result.endDate).toBe('2023-02-28'); // Non-leap year
     });
 
     it('should handle month transitions correctly', () => {
-      // Test at the very end of a month - but note this is UTC time
-      // The function uses local time, so we need to account for that
-      const endOfMonth = new Date('2024-01-31T12:00:00Z');
+      // getCurrentMonthInfo uses the local calendar month: late on the last
+      // local day of the month is still that month.
+      const endOfMonth = new Date(2024, 0, 31, 23, 30);
       jest.setSystemTime(endOfMonth);
       
       const result = getCurrentMonthInfo();
@@ -144,7 +146,7 @@ describe('Smart Cache Helper', () => {
     });
 
     it('should handle year transitions correctly', () => {
-      const endOfYear = new Date('2024-12-31T12:00:00Z');
+      const endOfYear = new Date(2024, 11, 31, 23, 30);
       jest.setSystemTime(endOfYear);
       
       const result = getCurrentMonthInfo();

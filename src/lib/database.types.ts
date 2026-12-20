@@ -388,6 +388,7 @@ export type Database = {
           credentials_generated_at: string | null
           email: string
           email_send_count: number | null
+          facebook_page_id: string | null
           generated_password: string | null
           generated_username: string | null
           google_ads_access_token: string | null
@@ -426,6 +427,7 @@ export type Database = {
           credentials_generated_at?: string | null
           email: string
           email_send_count?: number | null
+          facebook_page_id?: string | null
           generated_password?: string | null
           generated_username?: string | null
           google_ads_access_token?: string | null
@@ -464,6 +466,7 @@ export type Database = {
           credentials_generated_at?: string | null
           email?: string
           email_send_count?: number | null
+          facebook_page_id?: string | null
           generated_password?: string | null
           generated_username?: string | null
           google_ads_access_token?: string | null

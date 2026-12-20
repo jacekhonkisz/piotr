@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
 import { 
   X, 
   RefreshCw, 
@@ -44,11 +44,6 @@ export default function PlatformTokensModal({ isOpen, onClose, onSuccess }: Plat
     message: string;
   }>({ type: 'idle', message: '' });
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
-
   // Fetch existing tokens when modal opens
   useEffect(() => {
     if (isOpen) {
@@ -84,12 +79,9 @@ export default function PlatformTokensModal({ isOpen, onClose, onSuccess }: Plat
       
       if (metaResponse.ok) {
         const data = await metaResponse.json();
-        console.log('🔍 Meta settings API response:', data);
-        console.log('🔑 Meta token value:', data.meta_system_user_token);
-        console.log('🔑 Meta token length:', data.meta_system_user_token?.length);
         setExistingMetaSystemUserToken(data.meta_system_user_token || '');
       } else {
-        console.error('❌ Meta settings API failed:', metaResponse.status, await metaResponse.text());
+        console.error('❌ Meta settings API failed:', metaResponse.status);
       }
     } catch (error) {
       console.error('Failed to fetch existing tokens:', error);
@@ -103,8 +95,8 @@ export default function PlatformTokensModal({ isOpen, onClose, onSuccess }: Plat
     }
 
     // Validate refresh token format
-    if (!googleRefreshToken.startsWith('1//') && googleRefreshToken !== 'WCX04VxQqB0fsV0YDX0w1g') {
-      setStatus({ type: 'error', message: 'Refresh token powinien zaczynać się od "1//" lub być developer tokenem do testów' });
+    if (!googleRefreshToken.startsWith('1//')) {
+      setStatus({ type: 'error', message: 'Refresh token powinien zaczynać się od "1//"' });
       return;
     }
 

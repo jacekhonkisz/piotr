@@ -17,10 +17,6 @@
       "schedule": "30 */2 * * *"
     },
     {
-      "path": "/api/automated/refresh-social-media-cache",
-      "schedule": "25 */3 * * *"
-    },
-    {
       "path": "/api/automated/daily-kpi-collection-batched?offset=0&limit=5",
       "schedule": "0 1 * * *"
     },
@@ -47,14 +43,6 @@
     {
       "path": "/api/automated/monitor-scheduled-reports",
       "schedule": "30 10 * * *"
-    },
-    {
-      "path": "/api/automated/generate-monthly-reports",
-      "schedule": "0 5 1 * *"
-    },
-    {
-      "path": "/api/automated/generate-weekly-reports",
-      "schedule": "0 4 * * 1"
     },
     {
       "path": "/api/automated/end-of-month-collection?offset=0&limit=5",

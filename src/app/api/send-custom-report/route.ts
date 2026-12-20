@@ -122,7 +122,8 @@ export async function POST(request: NextRequest) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Accept': 'application/json' // Request JSON for AI summary only
+            'Accept': 'application/json', // Request JSON for AI summary only
+            'Authorization': `Bearer ${token}`
           },
           body: JSON.stringify(pdfRequestBody)
         });
@@ -150,7 +151,8 @@ export async function POST(request: NextRequest) {
           const dataResponse = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/get-report-data-only`, {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
             },
             body: JSON.stringify({
               clientId,

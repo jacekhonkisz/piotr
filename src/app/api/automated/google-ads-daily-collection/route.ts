@@ -3,10 +3,6 @@ import { supabaseAdmin } from '../../../../lib/supabase';
 import { GoogleAdsAPIService } from '../../../../lib/google-ads-api';
 import logger from '../../../../lib/logger';
 import { verifyCronAuth, createUnauthorizedResponse } from '../../../../lib/cron-auth';
-import {
-  fetchGoogleDynamicConversionRowsWithService,
-  googleDynamicRowsToMetricMap,
-} from '../../../../lib/google-dynamic-conversion-fetch';
 
 // 🔒 SECURITY: This endpoint is PROTECTED with CRON_SECRET authentication
 // Only authorized cron jobs can call this endpoint
@@ -173,88 +169,15 @@ export async function POST(request: NextRequest) {
             conversion_value: 0, total_conversion_value: 0,
           });
 
-          let dynamicMetricValues: Record<string, number> = {};
-          let dynamicMetricRows: Array<{ key: string; id: string; label: string; count: number; value: number }> = [];
-          try {
-            const dyn = await fetchGoogleDynamicConversionRowsWithService(
-              googleAdsAPI,
-              targetDate!,
-              targetDate!
-            );
-            if (dyn.fetchOk) {
-              dynamicMetricValues = googleDynamicRowsToMetricMap(dyn.rows);
-              dynamicMetricRows = dyn.rows;
-            } else {
-              logger.warn('⚠️ Google Ads daily dynamic metrics skipped', { reason: dyn.skipReason });
-            }
-          } catch (dynamicError) {
-            logger.warn('⚠️ Google Ads daily dynamic metrics failed:', dynamicError);
-          }
-
           // Calculate derived metrics
-          const ctr = dailyTotals.clicks > 0 ? (dailyTotals.clicks / dailyTotals.impressions) * 100 : 0;
+          const ctr = dailyTotals.impressions > 0 ? (dailyTotals.clicks / dailyTotals.impressions) * 100 : 0;
           const cpc = dailyTotals.clicks > 0 ? dailyTotals.spend / dailyTotals.clicks : 0;
 
-          // Store in campaign_summaries table with platform="google"
-          // Store both weekly and monthly summaries for better lookup compatibility
-          const summaryData = {
-            client_id: client.id,
-            platform: 'google', // Important: Mark as Google Ads data
-            /** Must be set explicitly — DB default can otherwise label Google rows as meta_api. */
-            data_source: 'google_ads_api',
-            summary_date: targetDate,
-            total_spend: Math.round(dailyTotals.spend * 100) / 100, // Round to 2 decimal places
-            total_impressions: Math.round(dailyTotals.impressions), // Ensure integer
-            total_clicks: Math.round(dailyTotals.clicks), // Ensure integer
-            total_conversions: Math.round(dailyTotals.reservations || 0),
-            average_ctr: Math.round(ctr * 100) / 100, // Round to 2 decimal places
-            average_cpc: Math.round(cpc * 100) / 100, // Round to 2 decimal places
-            // Google Ads specific conversion fields (ensure integers)
-            click_to_call: Math.round(dailyTotals.click_to_call || 0),
-            email_contacts: Math.round(dailyTotals.email_contacts || 0),
-            booking_step_1: Math.round(dailyTotals.booking_step_1 || 0),
-            booking_step_2: Math.round(dailyTotals.booking_step_2 || 0),
-            booking_step_3: Math.round(dailyTotals.booking_step_3 || 0),
-            reservations: Math.round(dailyTotals.reservations || 0),
-            reservation_value: Math.round(dailyTotals.reservation_value * 100) / 100, // Round to 2 decimal places
-            conversion_value: Math.round(dailyTotals.conversion_value * 100) / 100,
-            total_conversion_value: Math.round(dailyTotals.total_conversion_value * 100) / 100,
-            campaign_data: campaigns as any, // Type assertion for JSON compatibility
-            google_dynamic_metric_values: dynamicMetricValues,
-            google_dynamic_metric_rows: dynamicMetricRows,
-            last_updated: new Date().toISOString()
-          };
-
-          // Store as both weekly and monthly for better compatibility
-          const weeklyInsert = await supabaseAdmin!
-            .from('campaign_summaries')
-            .upsert({
-              ...summaryData,
-              summary_type: 'weekly',
-              summary_date: targetDate || new Date().toISOString().split('T')[0]
-            } as any, {
-              onConflict: 'client_id,summary_type,summary_date,platform'  // ✅ CRITICAL FIX: Added platform
-            });
-
-          // Also store as monthly summary (using first day of month as date)
-          const monthDate = new Date(targetDate!);
-          const monthlyDate = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, '0')}-01`;
-          
-          const monthlyInsert = await supabaseAdmin!
-            .from('campaign_summaries')
-            .upsert({
-              ...summaryData,
-              summary_type: 'monthly',
-              summary_date: monthlyDate
-            } as any, {
-              onConflict: 'client_id,summary_type,summary_date,platform'  // ✅ CRITICAL FIX: Added platform
-            });
-
-          const insertError = weeklyInsert.error || monthlyInsert.error;
-
-          if (insertError) {
-            throw new Error(`Failed to store Google Ads summary: ${insertError.message}`);
-          }
+          // NOTE: this cron no longer writes campaign_summaries. It used to upsert
+          // YESTERDAY's single-day totals as summary_type 'weekly' AND 'monthly',
+          // which on the 1st of the month overwrote the complete closed month
+          // written by end-of-month-collection. Weekly/monthly Google summaries are
+          // owned by the collect-*-summaries / end-of-month crons.
 
           // 🔧 FIX: Also store in daily_kpi_data for consistency with Meta data
           const dailyKpiRecord = {
@@ -286,12 +209,12 @@ export async function POST(request: NextRequest) {
             });
 
           if (dailyKpiError) {
-            console.warn(`⚠️ Failed to store Google Ads daily KPI data: ${dailyKpiError.message}`);
-          } else {
-            console.log(`✅ Also stored Google Ads data in daily_kpi_data table`);
+            // This is now the only write of this cron: a failure is a failure.
+            throw new Error(`Failed to store Google Ads daily KPI data: ${dailyKpiError.message}`);
           }
+          console.log(`✅ Stored Google Ads data in daily_kpi_data table`);
 
-          console.log(`✅ Successfully stored Google Ads daily summary for ${client.name}`);
+          console.log(`✅ Successfully stored Google Ads daily KPI row for ${client.name}`);
           console.log(`   Spend: ${dailyTotals.spend}, Impressions: ${dailyTotals.impressions}, Clicks: ${dailyTotals.clicks}`);
           console.log(`   Conversions: ${dailyTotals.reservations} reservations, ${dailyTotals.reservation_value} PLN value`);
           

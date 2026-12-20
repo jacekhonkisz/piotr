@@ -83,8 +83,9 @@ export class ProductionDataManager {
       .upsert({
         client_id: clientId,
         date,
+        // Platform lives in data_source (daily_kpi_data has no platform column;
+        // unique key is client_id,date,data_source).
         data_source: platform === 'meta' ? 'meta_api' : 'google_ads_api',
-        platform: platform, // Add platform field
         
         // Core metrics
         total_spend: metrics.totalSpend,

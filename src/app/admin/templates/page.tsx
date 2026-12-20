@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as sharedSupabase } from '../../../lib/supabase';
 import { useRouter } from 'next/navigation';
 import { FileText, Eye, Users, Globe, Trash2, Plus, ArrowLeft } from 'lucide-react';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+// Shared browser client (one GoTrue instance); untyped view for tables missing from database.types.
+const supabase = sharedSupabase as unknown as SupabaseClient;
+
 
 interface Client {
   id: string;
@@ -348,8 +348,14 @@ export default function TemplatesPage() {
                 <Eye className="w-4 h-4 mr-2 text-purple-600" />
                 Podgląd na żywo
               </h2>
-              <div className="flex-1 bg-white overflow-auto p-4">
-                <div dangerouslySetInnerHTML={{ __html: editingTemplate }} />
+              <div className="flex-1 bg-white overflow-hidden">
+                {/* Sandboxed preview: no scripts, no same-origin access. */}
+                <iframe
+                  title="Podgląd szablonu"
+                  sandbox=""
+                  srcDoc={editingTemplate}
+                  className="w-full h-full min-h-[600px] border-0 bg-white"
+                />
               </div>
             </div>
           </div>
@@ -473,8 +479,14 @@ export default function TemplatesPage() {
                     <Eye className="w-4 h-4 mr-2 text-blue-600" />
                     Podgląd na żywo
                   </h2>
-                  <div className="flex-1 bg-white overflow-auto p-4">
-                    <div dangerouslySetInnerHTML={{ __html: editingTemplate }} />
+                  <div className="flex-1 bg-white overflow-hidden">
+                    {/* Sandboxed preview: no scripts, no same-origin access. */}
+                    <iframe
+                      title="Podgląd szablonu"
+                      sandbox=""
+                      srcDoc={editingTemplate}
+                      className="w-full h-full min-h-[600px] border-0 bg-white"
+                    />
                   </div>
                 </div>
               </div>

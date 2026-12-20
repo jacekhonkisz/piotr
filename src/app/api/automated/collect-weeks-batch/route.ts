@@ -136,10 +136,11 @@ export async function POST(request: NextRequest) {
 
               // Process and store the data
               const totals = {
-                spend: campaigns.reduce((sum, c) => sum + (c.spend || 0), 0),
-                impressions: campaigns.reduce((sum, c) => sum + (c.impressions || 0), 0),
-                clicks: campaigns.reduce((sum, c) => sum + (c.clicks || 0), 0),
-                conversions: campaigns.reduce((sum, c) => sum + (c.conversions || 0), 0),
+                // Meta returns numeric fields as strings: coerce, or `+` concatenates.
+                spend: campaigns.reduce((sum, c) => sum + (parseFloat(c.spend) || 0), 0),
+                impressions: campaigns.reduce((sum, c) => sum + (parseInt(c.impressions) || 0), 0),
+                clicks: campaigns.reduce((sum, c) => sum + (parseInt(c.inline_link_clicks ?? c.clicks) || 0), 0),
+                conversions: campaigns.reduce((sum, c) => sum + (parseInt(c.conversions) || 0), 0),
                 ctr: 0,
                 cpc: 0
               };
@@ -153,6 +154,9 @@ export async function POST(request: NextRequest) {
                 campaigns,
                 totals,
                 isCurrentWeek: week.offset === 0,
+                liveApiCampaignCount: campaigns.length,
+                // getCampaignInsights throws on API error, so reaching here means success.
+                apiResponseSucceeded: true,
                 conversionMetrics: {
                   click_to_call: campaigns.reduce((sum, c) => sum + (c.click_to_call || 0), 0),
                   ad_calls: campaigns.reduce((sum, c) => sum + (c.ad_calls || 0), 0),

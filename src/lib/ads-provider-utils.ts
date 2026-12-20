@@ -1,7 +1,16 @@
 export type AdsProvider = 'meta' | 'google';
 
+/**
+ * Columns of `clients` that are safe to load in the browser.
+ *
+ * Never use `select('*')` on `clients` from browser code: the row also holds
+ * ad platform tokens (meta_access_token, system_user_token, google_ads_*_token)
+ * and generated_password. Tokens are a server concern only.
+ */
+export const CLIENT_PUBLIC_COLUMNS =
+  'id, name, email, company, logo_url, admin_id, ad_account_id, google_ads_customer_id, google_ads_enabled, api_status, reporting_frequency, contact_emails, created_at, updated_at' as const;
+
 export interface ClientAdsConfig {
-  meta_access_token?: string | null;
   ad_account_id?: string | null;
   google_ads_enabled?: boolean | null;
   google_ads_customer_id?: string | null;
@@ -22,7 +31,9 @@ export function hasMetaAds(
   client: ClientAdsConfig | null | undefined,
   flags?: ReportPlatformFlags | null
 ): boolean {
-  if (!(client?.meta_access_token && client?.ad_account_id)) return false;
+  // Connected = has an ad account. Every client with an ad account has a Meta
+  // token server-side; tokens are never loaded in the browser.
+  if (!client?.ad_account_id) return false;
   if (flags?.metaEnabled === false) return false;
   return true;
 }

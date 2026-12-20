@@ -450,6 +450,9 @@ function isValidSummaryData(data: ExecutiveSummaryData): boolean {
   return true;
 }
 
+const OPENAI_REQUEST_TIMEOUT_MS = 30_000;
+const OPENAI_MAX_RETRY_WAIT_MS = 10_000;
+
 // OpenAI API call with retry logic
 async function callOpenAIWithRetry(prompt: string, maxRetries: number = 3): Promise<string | null> {
   const config = getAISummaryConfig();
@@ -458,28 +461,42 @@ async function callOpenAIWithRetry(prompt: string, maxRetries: number = 3): Prom
     try {
       logger.info(`🔄 OpenAI API attempt ${attempt}/${maxRetries}`);
       
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
-        },
-        body: JSON.stringify({
-          model: config.openai.model,
-          messages: [
-            {
-              role: 'system',
-              content: 'Jesteś ekspertem ds. marketingu cyfrowego. Podsumowania po polsku. Gdy są dane z Google Ads i Meta Ads: dwa osobne akapity — najpierw "Google Ads" (wyłącznie Google), potem "Meta Ads" (wyłącznie Meta), potem ewentualnie krótkie podsumowanie łączne. Perspektywa zespołu ("wydaliśmy"). Bez nazw firm. Liczby po polsku (zł).'
-            },
-            {
-              role: 'user',
-              content: prompt
-            }
-          ],
-          max_tokens: config.openai.maxTokens,
-          temperature: config.openai.temperature
-        })
-      });
+      // Bounded request: a hung OpenAI call must not hold the report/email path.
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), OPENAI_REQUEST_TIMEOUT_MS);
+      let response: Response;
+      try {
+        response = await fetch('https://api.openai.com/v1/chat/completions', {
+          signal: controller.signal,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
+          },
+          body: JSON.stringify({
+            model: config.openai.model,
+            messages: [
+              {
+                role: 'system',
+                content: 'Jesteś ekspertem ds. marketingu cyfrowego. Podsumowania po polsku. Gdy są dane z Google Ads i Meta Ads: dwa osobne akapity — najpierw "Google Ads" (wyłącznie Google), potem "Meta Ads" (wyłącznie Meta), potem ewentualnie krótkie podsumowanie łączne. Perspektywa zespołu ("wydaliśmy"). Bez nazw firm. Liczby po polsku (zł).'
+              },
+              {
+                role: 'user',
+                content: prompt
+              }
+            ],
+            max_tokens: config.openai.maxTokens,
+            temperature: config.openai.temperature
+          })
+        });
+      } catch (fetchError) {
+        if (fetchError instanceof Error && fetchError.name === 'AbortError') {
+          throw new Error(`OpenAI request timed out after ${OPENAI_REQUEST_TIMEOUT_MS / 1000}s`);
+        }
+        throw fetchError;
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       if (response.ok) {
         const result = await response.json();
@@ -492,7 +509,12 @@ async function callOpenAIWithRetry(prompt: string, maxRetries: number = 3): Prom
       } else if (response.status === 429) {
         // Rate limit - wait and retry
         const retryAfter = response.headers.get('retry-after');
-        const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : Math.pow(2, attempt) * config.openai.retryDelayMs;
+        const retryAfterMs = retryAfter ? parseInt(retryAfter, 10) * 1000 : NaN;
+        // Cap the wait: a large retry-after would otherwise stall the request for minutes.
+        const waitTime = Math.min(
+          Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : Math.pow(2, attempt) * config.openai.retryDelayMs,
+          OPENAI_MAX_RETRY_WAIT_MS
+        );
         
         logger.warn(`⚠️ OpenAI rate limit hit, waiting ${waitTime}ms before retry ${attempt + 1}`);
         await new Promise(resolve => setTimeout(resolve, waitTime));

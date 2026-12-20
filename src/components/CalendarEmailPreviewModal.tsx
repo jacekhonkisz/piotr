@@ -2,15 +2,10 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { X, ChevronLeft, ChevronRight, Eye, Mail, Calendar, User, RefreshCw } from 'lucide-react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
 import EmailPreviewModal from './EmailPreviewModal';
 import { getMonthBoundaries, getWeekBoundaries } from '../lib/date-range-utils';
 import { cpcFromStats, ctrPercentFromStats } from '../lib/ctr-from-stats';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
 
 interface ScheduledReport {
   id: string;
@@ -127,14 +122,14 @@ const CalendarEmailPreviewModal = React.memo(function CalendarEmailPreviewModal(
 
       const { data: clientsData, error } = await supabase
         .from('clients')
-        .select('*')
+        .select('id, name, email, contact_emails')
         .in('id', uniqueClientIds);
 
       if (error) throw error;
 
       const clientsMap: { [key: string]: Client } = {};
       clientsData?.forEach(client => {
-        clientsMap[client.id] = client;
+        clientsMap[client.id] = { ...client, contact_emails: client.contact_emails || [] };
       });
       setClients(clientsMap);
     } catch (error) {

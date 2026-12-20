@@ -1,5 +1,5 @@
 # Slim CI — production deploys happen on Vercel (CLI or Vercel Git integration).
-# This workflow only guards against broken builds and TypeScript errors.
+# This workflow only guards against broken builds, TypeScript errors and failing unit tests.
 name: CI
 
 on:
@@ -31,6 +31,11 @@ jobs:
 
       - name: Type check
         run: npm run type-check
+
+      - name: Unit tests
+        # Fully mocked (Supabase, Meta/Google/OpenAI APIs): no secrets or network needed.
+        # jest.setup.js provides placeholder Supabase env vars.
+        run: npm test -- --ci
 
       - name: Build application
         run: npm run build

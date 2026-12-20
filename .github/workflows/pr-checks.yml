@@ -1,4 +1,4 @@
-# Slim PR checks — same gate as main CI (build + type-check).
+# Slim PR checks — same gate as main CI (type-check + unit tests + build).
 name: Pull Request Checks
 
 on:
@@ -25,6 +25,11 @@ jobs:
 
       - name: Type check
         run: npm run type-check
+
+      - name: Unit tests
+        # Fully mocked (Supabase, Meta/Google/OpenAI APIs): no secrets or network needed.
+        # jest.setup.js provides placeholder Supabase env vars.
+        run: npm test -- --ci
 
       - name: Build application
         run: npm run build

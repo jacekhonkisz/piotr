@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getPreviousCalendarMonthBounds } from '../../../lib/date-utils';
+import { authorizeClientAccess } from '../../../lib/auth-middleware';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -15,6 +16,11 @@ export async function GET(request: NextRequest) {
 
     if (!clientId) {
       return NextResponse.json({ error: 'clientId is required' }, { status: 400 });
+    }
+
+    const access = await authorizeClientAccess(request, clientId);
+    if (!access.ok) {
+      return access.response;
     }
 
     // Local calendar key; toISOString() would shift the date in UTC+ timezones

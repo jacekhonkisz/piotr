@@ -3,7 +3,10 @@ import { createClient } from '@supabase/supabase-js';
 import logger from '../../../../lib/logger';
 import { getCurrentWeekInfo } from '../../../../lib/week-utils';
 import { verifyCronAuth, createUnauthorizedResponse } from '../../../../lib/cron-auth';
-import { internalBearerHeader } from '../../../../lib/shared-secret';
+import { getSmartCacheData, getSmartWeekCacheData } from '../../../../lib/smart-cache-helper';
+
+// Refreshes run in-process now (they used to call the wrong host and did nothing).
+export const maxDuration = 300;
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -152,25 +155,11 @@ export async function POST(request: NextRequest) {
             if (monthlyAge >= 2.5) {
               console.log(`🔄 Refreshing monthly cache for ${client.name} (${monthlyAge.toFixed(1)}h old)`);
               
-              const baseUrl = process.env.NODE_ENV === 'production' 
-                ? process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('/rest/v1', '')
-                : 'http://localhost:3000';
-              
-              const monthlyResponse = await fetch(`${baseUrl}/api/smart-cache`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  // ✅ FIX: Use CRON_SECRET for internal cron calls
-                  'Authorization': internalBearerHeader()
-                },
-                body: JSON.stringify({ 
-                  clientId: client.id,
-                  forceRefresh: true 
-                })
-              });
-              
-              if (!monthlyResponse.ok) {
-                throw new Error(`Monthly cache refresh failed: HTTP ${monthlyResponse.status}`);
+              // In-process refresh (the old HTTP call went to the Supabase host in
+              // production and leaked the cron secret there).
+              const monthlyResult: any = await getSmartCacheData(client.id, true, 'meta');
+              if (!monthlyResult?.success) {
+                throw new Error(`Monthly cache refresh failed: ${monthlyResult?.error || 'no data'}`);
               }
             }
             
@@ -178,25 +167,10 @@ export async function POST(request: NextRequest) {
             if (weeklyAge >= 2.5) {
               console.log(`🔄 Refreshing weekly cache for ${client.name} (${weeklyAge.toFixed(1)}h old)`);
               
-              const baseUrl = process.env.NODE_ENV === 'production' 
-                ? process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('/rest/v1', '')
-                : 'http://localhost:3000';
-              
-              const weeklyResponse = await fetch(`${baseUrl}/api/smart-weekly-cache`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  // ✅ FIX: Use CRON_SECRET for internal cron calls
-                  'Authorization': internalBearerHeader()
-                },
-                body: JSON.stringify({ 
-                  clientId: client.id,
-                  forceRefresh: true 
-                })
-              });
-              
-              if (!weeklyResponse.ok) {
-                throw new Error(`Weekly cache refresh failed: HTTP ${weeklyResponse.status}`);
+              // In-process refresh (see monthly above).
+              const weeklyResult: any = await getSmartWeekCacheData(client.id, true);
+              if (!weeklyResult?.success) {
+                throw new Error(`Weekly cache refresh failed: ${weeklyResult?.error || 'no data'}`);
               }
             }
             

@@ -104,10 +104,10 @@ export async function POST(request: NextRequest) {
         );
         
         // Calculate totals
-        const totalSpend = campaigns.reduce((sum, c) => sum + (c.spend || 0), 0);
-        const totalImpressions = campaigns.reduce((sum, c) => sum + (c.impressions || 0), 0);
-        const totalClicks = campaigns.reduce((sum, c) => sum + (c.clicks || 0), 0);
-        const totalConversions = campaigns.reduce((sum, c) => sum + (c.conversions || 0), 0);
+        const totalSpend = campaigns.reduce((sum, c) => sum + (Number(c.spend) || 0), 0);
+        const totalImpressions = campaigns.reduce((sum, c) => sum + (Number(c.impressions) || 0), 0);
+        const totalClicks = campaigns.reduce((sum, c) => sum + (Number(c.clicks) || 0), 0);
+        const totalConversions = campaigns.reduce((sum, c) => sum + (Number(c.conversions) || 0), 0);
         
         // Store in database
         const { error: insertError } = await supabaseAdmin

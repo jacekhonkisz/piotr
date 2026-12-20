@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { X, AlertCircle, CheckCircle, Clock, RefreshCw, Key, Shield, Upload, Trash2, Image, Calendar, Mail, Facebook, Target } from 'lucide-react';
+import { X, AlertCircle, CheckCircle, Clock, RefreshCw, Key, Shield, Upload, Trash2, Image as ImageIcon, Calendar, Mail, Facebook, Target } from 'lucide-react';
 import { MetaAPIService } from '../lib/meta-api-optimized';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../lib/database.types';
@@ -43,6 +43,7 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
     monthly_report_enabled: true,
     monthly_send_day: 5,
     notes: '',
+    facebook_page_id: '',
     contact_emails: [] as string[]
   });
   const [loading, setLoading] = useState(false);
@@ -109,6 +110,7 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
         monthly_report_enabled: getScheduleConfig(client).monthly.enabled,
         monthly_send_day: getScheduleConfig(client).monthly.day,
         notes: client.notes || '',
+        facebook_page_id: client.facebook_page_id || '',
         contact_emails: additionalEmails
       });
       
@@ -584,6 +586,8 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
         }));
       }
       if (formData.notes !== client.notes) updates.notes = formData.notes;
+      const facebookPageId = formData.facebook_page_id.trim() || null;
+      if (facebookPageId !== (client.facebook_page_id || null)) updates.facebook_page_id = facebookPageId;
       
       // Update contact_emails - ensure main email is always first and no duplicates
       const additionalEmails = formData.contact_emails.filter(email => email && email.trim() !== '' && email !== formData.email);
@@ -742,7 +746,7 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
                   }`}
                 >
                   <div className="text-center">
-                    <Image className="mx-auto h-6 w-6 text-gray-400" />
+                    <ImageIcon className="mx-auto h-6 w-6 text-gray-400" />
                     <span className="mt-1 block text-sm text-gray-600">
                       {logoFile ? logoFile.name : 'Wybierz logo'}
                     </span>
@@ -1359,6 +1363,24 @@ export default function EditClientModal({ isOpen, onClose, onUpdate, client }: E
             </div>
           )}
           
+          <div>
+            <label htmlFor="facebook-page-id" className="block text-sm font-medium text-gray-700 mb-1">
+              ID strony Facebook
+            </label>
+            <input
+              id="facebook-page-id"
+              type="text"
+              inputMode="numeric"
+              value={formData.facebook_page_id}
+              onChange={(e) => setFormData({...formData, facebook_page_id: e.target.value})}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+              placeholder="np. 123456789012345 (opcjonalne)"
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              Strona Facebook (i powiązany Instagram) używana w sekcji social media raportów. Puste = brak danych social.
+            </p>
+          </div>
+
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Notes

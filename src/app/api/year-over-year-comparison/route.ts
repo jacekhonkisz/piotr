@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getISOWeekStartDate } from '../../../lib/date-range-utils';
 import { getISOWeekNumber, getMondayOfWeek, formatDateISO } from '../../../lib/week-helpers';
 import { rangeIsWholePeriods } from '../../../lib/summary-freshness';
+import { authorizeClientAccess } from '../../../lib/auth-middleware';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -249,6 +250,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 });
     }
 
+    // Real authentication + client ownership check (not just header presence)
+    const access = await authorizeClientAccess(request, clientId);
+    if (!access.ok) {
+      return access.response;
+    }
+
     const requestId = Math.random().toString(36).substring(7);
     console.log(`🔄 [${requestId}] YoY Comparison Request:`, {
       clientId: clientId.substring(0, 8),
@@ -256,10 +263,8 @@ export async function POST(request: NextRequest) {
       platform,
     });
 
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Missing authorization' }, { status: 401 });
-    }
+    // authorizeClientAccess already verified a Bearer token is present
+    const authHeader = request.headers.get('authorization') ?? '';
 
     // Parse dates in UTC to avoid timezone issues
     const currentStart = parseUTCDate(dateRange.start);

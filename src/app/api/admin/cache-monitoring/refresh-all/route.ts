@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminAuth } from '../../../../../lib/admin-auth';
 import { bearerHeader } from '../../../../../lib/shared-secret';
 
+// Refreshes run in-process now (they used to call the wrong host and did nothing).
+export const maxDuration = 300;
+
 /**
  * POST /api/admin/cache-monitoring/refresh-all
  * 

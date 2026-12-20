@@ -91,8 +91,7 @@ export async function authenticateRequest(request: NextRequest): Promise<AuthRes
     if (authError || !user) {
       logger.error('Auth middleware - token validation failed:', { 
         error: authError?.message,
-        tokenLength: token?.length,
-        tokenPreview: token?.substring(0, 20) + '...'
+        tokenLength: token?.length
       });
       return {
         success: false,
@@ -228,6 +227,82 @@ export function canAccessClient(user: AuthenticatedUser, clientEmail: string): b
   }
   
   return false;
+}
+
+/**
+ * Verify that an already-authenticated user may access the given client.
+ * Admins may access any client; client users only the client whose email
+ * matches their own. Returns null when access is allowed, otherwise a
+ * NextResponse (400/404/403/500) that the route should return as-is.
+ */
+export async function verifyClientAccess(
+  user: AuthenticatedUser,
+  clientId: unknown
+): Promise<NextResponse | null> {
+  if (typeof clientId !== 'string' || clientId.length === 0) {
+    return createErrorResponse('Client ID required', 400);
+  }
+
+  if (user.role === 'admin') {
+    return null;
+  }
+
+  const { data: client, error } = await supabase
+    .from('clients')
+    .select('id, email')
+    .eq('id', clientId)
+    .maybeSingle();
+
+  if (error) {
+    // 22P02 = invalid input syntax (e.g. malformed UUID) -> treat as not found
+    if (error.code === '22P02') {
+      return createErrorResponse('Client not found', 404);
+    }
+    logger.error('Client access check failed', { clientId, error: error.message });
+    return createErrorResponse('Failed to verify client access', 500);
+  }
+
+  if (!client) {
+    return createErrorResponse('Client not found', 404);
+  }
+
+  if (!canAccessClient(user, client.email)) {
+    logger.warn('Access denied - user cannot access this client', {
+      userId: user.id,
+      userRole: user.role,
+      clientId
+    });
+    return createErrorResponse('Access denied - you cannot access this client', 403);
+  }
+
+  return null;
+}
+
+export type ClientAccessResult =
+  | { ok: true; user: AuthenticatedUser }
+  | { ok: false; response: NextResponse };
+
+/**
+ * Authenticate the request and verify the caller may access `clientId`.
+ */
+export async function authorizeClientAccess(
+  request: NextRequest,
+  clientId: unknown
+): Promise<ClientAccessResult> {
+  const authResult = await authenticateRequest(request);
+  if (!authResult.success || !authResult.user) {
+    return {
+      ok: false,
+      response: createErrorResponse(authResult.error || 'Authentication failed', authResult.statusCode || 401)
+    };
+  }
+
+  const denied = await verifyClientAccess(authResult.user, clientId);
+  if (denied) {
+    return { ok: false, response: denied };
+  }
+
+  return { ok: true, user: authResult.user };
 }
 
 /**

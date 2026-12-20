@@ -25,10 +25,12 @@ interface SocialInsightsResponse {
   };
 }
 
+// `null` everywhere below means "unknown / not available from the API" and must be
+// shown as missing data, never as a real 0.
 interface FacebookPageInsights {
-  page_fan_adds: number; // NEW followers in period (calculated)
-  page_views: number;
-  page_total_actions: number; // Contact info and CTA clicks
+  page_fan_adds: number | null; // NEW followers in period (null = unavailable)
+  page_views: number | null;
+  page_total_actions: number | null; // Contact info and CTA clicks
   // Legacy fields for backward compatibility (will be 0)
   page_fan_adds_unique: number;
   page_fans: number;
@@ -39,19 +41,24 @@ interface FacebookPageInsights {
 }
 
 interface InstagramInsights {
-  follower_count: number;
-  profile_views: number;
-  reach: number;
-  impressions: number;
-  website_clicks: number;
-  email_contacts: number;
-  phone_call_clicks: number;
-  get_directions_clicks: number;
+  follower_count: number | null; // follower GROWTH in the period (null = unknown)
+  profile_views: number | null;
+  reach: number | null;
+  impressions: number | null;
+  website_clicks: number | null;
+  email_contacts: number | null;
+  phone_call_clicks: number | null;
+  get_directions_clicks: number | null;
 }
 
-interface SocialMetrics {
-  facebook: FacebookPageInsights;
-  instagram: InstagramInsights;
+export interface SocialMetrics {
+  /** False when the client has no Facebook page configured (clients.facebook_page_id). */
+  configured: boolean;
+  pageId: string | null;
+  /** null = could not be fetched (or not configured); never zero-filled. */
+  facebook: FacebookPageInsights | null;
+  instagram: InstagramInsights | null;
+  unavailableReason?: string;
   dateRange: {
     start: string;
     end: string;
@@ -204,7 +211,7 @@ export class SocialInsightsService {
     pageId: string,
     startDate: string,
     endDate: string
-  ): Promise<number> {
+  ): Promise<number | null> {
     try {
       logger.info('📊 STARTING getFacebookFollowerGrowth with params:', {
         pageId,
@@ -217,7 +224,7 @@ export class SocialInsightsService {
       const pageAccessToken = await this.getPageAccessToken(pageId);
       if (!pageAccessToken) {
         logger.error('❌ Cannot get Page Access Token for Facebook insights');
-        return 0;
+        return null;
       }
 
       logger.info('✅ Page Access Token retrieved successfully for pageId:', pageId);
@@ -274,37 +281,14 @@ export class SocialInsightsService {
         }
       }
 
-      // If all metrics fail, try to calculate from current fan count
-      // This is a fallback that estimates based on page engagement
-      try {
-        const pageInfoUrl = `${this.baseUrl}/${pageId}?fields=fan_count,talking_about_count&access_token=${this.accessToken}`;
-        const pageResponse = await fetch(pageInfoUrl);
-        const pageData = await pageResponse.json();
-
-        if (pageData.fan_count && pageData.talking_about_count) {
-          // Estimate follower growth based on engagement (very rough approximation)
-          const engagementRatio = pageData.talking_about_count / pageData.fan_count;
-          const estimatedGrowth = Math.floor(engagementRatio * 30); // Rough estimate
-          
-          logger.info('📊 Facebook fallback estimation:', {
-            fanCount: pageData.fan_count,
-            talkingAbout: pageData.talking_about_count,
-            estimatedGrowth
-          });
-          
-          return Math.max(0, Math.min(estimatedGrowth, 50)); // Cap at reasonable range
-        }
-      } catch (fallbackError) {
-        logger.warn('❌ Facebook fallback calculation failed:', fallbackError);
-      }
-
-      logger.warn('⚠️ All Facebook follower metrics unavailable - Facebook has deprecated most follower insights');
-      logger.info('🔍 DEBUG - All metrics failed, returning 0. Tested metrics:', testMetrics);
-      return 0;
+      // No estimate from fan_count/talking_about_count: that would be a made-up
+      // number presented as real follower growth.
+      logger.warn('⚠️ Facebook follower growth unavailable for this period - returning null (unknown)');
+      return null;
 
     } catch (error) {
       logger.error('Error calculating Facebook follower growth:', error);
-      return 0;
+      return null;
     }
   }
 
@@ -384,9 +368,9 @@ export class SocialInsightsService {
       });
 
       const result = {
-        page_fan_adds: followerGrowth, // NEW followers calculated for the period
-        page_views: insights.page_views || 0,
-        page_total_actions: insights.page_total_actions || 0,
+        page_fan_adds: followerGrowth, // NEW followers for the period (null = unknown)
+        page_views: typeof insights.page_views === 'number' ? insights.page_views : null,
+        page_total_actions: typeof insights.page_total_actions === 'number' ? insights.page_total_actions : null,
         // Legacy fields (deprecated - will be 0)
         page_fan_adds_unique: 0,
         page_fans: 0,
@@ -418,7 +402,7 @@ export class SocialInsightsService {
     instagramAccountId: string,
     startDate: string,
     endDate: string
-  ): Promise<number> {
+  ): Promise<number | null> {
     try {
       // Get follower count at the start of the period
       const startDateObj = new Date(startDate);
@@ -458,23 +442,27 @@ export class SocialInsightsService {
         endResponse.json() as Promise<SocialInsightsResponse>
       ]);
 
-      let baselineCount = 0;
-      let endCount = 0;
+      const lastValue = (resp: SocialInsightsResponse): number | null => {
+        if (resp.error || !resp.data || resp.data.length === 0) return null;
+        const values = resp.data[0]?.values;
+        if (!Array.isArray(values) || values.length === 0) return null;
+        const v = Number(values[values.length - 1]?.value);
+        return Number.isFinite(v) ? v : null;
+      };
 
-      // Parse baseline count
-      if (baselineData.data && baselineData.data.length > 0) {
-        const metric = baselineData.data[0];
-        if (metric.values && metric.values.length > 0) {
-          baselineCount = metric.values[metric.values.length - 1].value || 0;
-        }
-      }
+      const baselineCount = lastValue(baselineData);
+      const endCount = lastValue(endData);
 
-      // Parse end count
-      if (endData.data && endData.data.length > 0) {
-        const metric = endData.data[0];
-        if (metric.values && metric.values.length > 0) {
-          endCount = metric.values[metric.values.length - 1].value || 0;
-        }
+      // Without BOTH data points the growth is unknown. (Previously a failed
+      // baseline became 0, so "growth" = the account's total followers.)
+      if (baselineCount === null || endCount === null) {
+        logger.warn('⚠️ Instagram follower growth unknown - baseline or end follower_count unavailable', {
+          baselineAvailable: baselineCount !== null,
+          endAvailable: endCount !== null,
+          baselineError: baselineData.error?.message,
+          endError: endData.error?.message
+        });
+        return null;
       }
 
       const growth = Math.max(0, endCount - baselineCount);
@@ -489,7 +477,7 @@ export class SocialInsightsService {
 
     } catch (error) {
       logger.error('Error calculating Instagram follower growth:', error);
-      return 0;
+      return null;
     }
   }
 
@@ -580,15 +568,17 @@ export class SocialInsightsService {
 
       logger.info('📊 Final Instagram insights:', insights);
 
+      // Metrics that were not fetched (or failed) are null, not 0.
+      const known = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
       return {
-        follower_count: insights.follower_growth || 0, // Use calculated growth, not total count
-        profile_views: insights.profile_views || 0,
-        reach: insights.reach || 0,
-        impressions: insights.impressions || 0,
-        website_clicks: insights.website_clicks || 0,
-        email_contacts: insights.email_contacts || 0,
-        phone_call_clicks: insights.phone_call_clicks || 0,
-        get_directions_clicks: insights.get_directions_clicks || 0
+        follower_count: known(insights.follower_growth), // calculated growth, not total count
+        profile_views: known(insights.profile_views),
+        reach: known(insights.reach),
+        impressions: known(insights.impressions),
+        website_clicks: known(insights.website_clicks),
+        email_contacts: known(insights.email_contacts),
+        phone_call_clicks: known(insights.phone_call_clicks),
+        get_directions_clicks: known(insights.get_directions_clicks)
       };
 
     } catch (error) {
@@ -601,19 +591,31 @@ export class SocialInsightsService {
    * Get comprehensive social insights for both Facebook and Instagram
    */
   async getSocialMetrics(
+    pageId: string | null | undefined,
     startDate: string,
     endDate: string,
     period: 'day' | 'week' | 'days_28' = 'day'
   ): Promise<SocialMetrics | null> {
     try {
-      logger.info('🔄 Fetching comprehensive social insights...', { startDate, endDate, period });
+      logger.info('🔄 Fetching comprehensive social insights...', { pageId, startDate, endDate, period });
 
-      // FIXED: Always use Moon SPA page that we know has data
-      // Skip getPageId() since it returns wrong page (Belmonte with 0 followers)
-      const pageId = '662055110314035'; // Moon SPA page ID that has 2,304 followers
-      logger.info('🔄 FORCED: Using Moon SPA page ID (known to have data):', pageId);
+      // Each client has its own Facebook page (clients.facebook_page_id). Never
+      // fall back to another page: that showed one client's numbers to all clients.
+      const trimmedPageId = typeof pageId === 'string' ? pageId.trim() : '';
+      if (!trimmedPageId) {
+        logger.warn('⚠️ No Facebook page configured for this client - social insights not available');
+        return {
+          configured: false,
+          pageId: null,
+          facebook: null,
+          instagram: null,
+          unavailableReason: 'facebook_page_not_configured',
+          dateRange: { start: startDate, end: endDate }
+        };
+      }
+      pageId = trimmedPageId;
 
-      logger.info('✅ Found Facebook Page ID:', pageId);
+      logger.info('✅ Using client Facebook Page ID:', pageId);
 
       // Get Instagram Account ID
       const instagramAccountId = await this.getInstagramAccountId(pageId);
@@ -658,29 +660,15 @@ export class SocialInsightsService {
         reachValue: instagramInsights?.reach
       });
 
-      const finalResult = {
-        facebook: facebookInsights || {
-          page_fan_adds: 0, // NEW followers in period
-          page_views: 0,
-          page_total_actions: 0,
-          // Legacy fields (deprecated)
-          page_fan_adds_unique: 0,
-          page_fans: 0,
-          page_views_unique: 0,
-          page_impressions: 0,
-          page_impressions_unique: 0,
-          page_engaged_users: 0
-        },
-        instagram: instagramInsights || {
-          follower_count: 0,
-          profile_views: 0,
-          reach: 0,
-          impressions: 0,
-          website_clicks: 0,
-          email_contacts: 0,
-          phone_call_clicks: 0,
-          get_directions_clicks: 0
-        },
+      // A failed fetch stays null: no zero-filled objects that look like real data.
+      const finalResult: SocialMetrics = {
+        configured: true,
+        pageId,
+        facebook: facebookInsights,
+        instagram: instagramInsights,
+        unavailableReason: !facebookInsights && !instagramInsights
+          ? 'social_insights_fetch_failed'
+          : undefined,
         dateRange: {
           start: adjustedStartDate,
           end: adjustedEndDate
@@ -688,14 +676,13 @@ export class SocialInsightsService {
       };
 
       logger.info('🎯 FINAL - getSocialMetrics returning:', {
-        facebookPageFanAdds: finalResult.facebook.page_fan_adds,
-        facebookPageFanAddsType: typeof finalResult.facebook.page_fan_adds,
-        facebookPageFanAddsUndefined: finalResult.facebook.page_fan_adds === undefined,
-        facebookPageFanAddsNull: finalResult.facebook.page_fan_adds === null,
-        instagramFollowerCount: finalResult.instagram.follower_count,
-        instagramReach: finalResult.instagram.reach,
-        dateRange: finalResult.dateRange,
-        fullFacebookObject: finalResult.facebook
+        pageId,
+        facebookAvailable: !!finalResult.facebook,
+        facebookPageFanAdds: finalResult.facebook?.page_fan_adds ?? null,
+        instagramAvailable: !!finalResult.instagram,
+        instagramFollowerGrowth: finalResult.instagram?.follower_count ?? null,
+        instagramReach: finalResult.instagram?.reach ?? null,
+        dateRange: finalResult.dateRange
       });
 
       return finalResult;

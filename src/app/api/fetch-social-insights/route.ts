@@ -62,6 +62,22 @@ export async function POST(request: NextRequest) {
     if (!metaToken) {
       return createErrorResponse('Client missing Meta access token', 400);
     }
+
+    // Each client's own Facebook page. Without one there is no social data for
+    // this client - say so instead of showing another client's page.
+    const facebookPageId: string | null =
+      typeof (client as any).facebook_page_id === 'string' && (client as any).facebook_page_id.trim()
+        ? (client as any).facebook_page_id.trim()
+        : null;
+    if (!facebookPageId) {
+      logger.info('Social insights not configured for client (no facebook_page_id)', { clientId: client.id });
+      return NextResponse.json({
+        success: false,
+        notConfigured: true,
+        error: 'Facebook page not configured for this client',
+        data: null
+      });
+    }
     
     logger.info('Client validated for social insights', {
       id: client.id,
@@ -101,6 +117,7 @@ export async function POST(request: NextRequest) {
     });
     
     const socialMetrics = await socialService.getSocialMetrics(
+      facebookPageId,
       dateRange.start,
       dateRange.end,
       period
@@ -108,6 +125,16 @@ export async function POST(request: NextRequest) {
     
     if (!socialMetrics) {
       return createErrorResponse('Failed to fetch social insights', 500);
+    }
+    if (!socialMetrics.facebook && !socialMetrics.instagram) {
+      // Both fetches failed: report unavailable rather than zero-filled metrics.
+      return NextResponse.json({
+        success: false,
+        noData: true,
+        error: 'Social insights unavailable',
+        details: socialMetrics.unavailableReason,
+        data: null
+      }, { status: 503 });
     }
     
     // Get available accounts info
@@ -119,8 +146,8 @@ export async function POST(request: NextRequest) {
     logger.info('Social insights fetch completed', {
       clientId: client.id,
       duration: `${duration}ms`,
-      facebookMetrics: Object.keys(socialMetrics.facebook).length,
-      instagramMetrics: Object.keys(socialMetrics.instagram).length,
+      facebookAvailable: !!socialMetrics.facebook,
+      instagramAvailable: !!socialMetrics.instagram,
       pagesFound: availableAccounts.pages.length,
       instagramAccountsFound: availableAccounts.instagram.length
     });

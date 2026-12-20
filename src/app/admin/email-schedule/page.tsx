@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../../components/AuthProvider';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as sharedSupabase } from '../../../lib/supabase';
 import { 
   Calendar, 
   Clock, 
@@ -15,12 +16,11 @@ import {
   Eye
 } from 'lucide-react';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
 
 import { getScheduleEntries, getNextSendDates, getReportPeriod } from '../../../lib/report-schedule';
+
+// Shared browser client (one GoTrue instance); untyped view for tables missing from database.types.
+const supabase = sharedSupabase as unknown as SupabaseClient;
 
 interface Client {
   id: string;
@@ -80,7 +80,7 @@ export default function EmailSchedulePage() {
       // Load clients
       const { data: clientsData, error: clientsError } = await supabase
         .from('clients')
-        .select('*')
+        .select('id, name, email, reporting_frequency, send_day, weekly_report_enabled, weekly_send_day, monthly_report_enabled, monthly_send_day, api_status, last_report_sent_at, next_report_scheduled_at, email_send_count')
         .eq('admin_id', user?.id)
         .order('name');
 

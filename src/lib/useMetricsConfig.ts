@@ -97,6 +97,14 @@ export function useMetricsConfig(
   const [googleEnabled, setGoogleEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
   const fetchedRef = useRef<string | null>(null);
+  // Latest requested client/platform and request counter: a response is applied
+  // only if it belongs to the newest request for the current client/platform.
+  const currentKeyRef = useRef<string>(`${clientId}::${platform ?? 'meta'}`);
+  currentKeyRef.current = `${clientId}::${platform ?? 'meta'}`;
+  const requestIdRef = useRef(0);
+  // Unique per hook instance: realtime-js returns the SAME channel object for the
+  // same topic, so instances sharing a topic would tear each other down.
+  const instanceIdRef = useRef<string>(Math.random().toString(36).slice(2, 10));
   const effectivePlatform = platform ?? 'meta';
   const hasOverride = Boolean(
     override &&
@@ -116,6 +124,11 @@ export function useMetricsConfig(
   const fetchConfig = useCallback(async () => {
     if (hasOverride) return;
     if (!clientId) return;
+
+    const requestKey = `${clientId}::${platform ?? 'meta'}`;
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () =>
+      requestId === requestIdRef.current && currentKeyRef.current === requestKey;
 
     const cached = configCache.get(clientId);
     if (cached && Date.now() - cached.ts < CACHE_TTL) {
@@ -137,7 +150,7 @@ export function useMetricsConfig(
       });
 
       if (!res.ok) {
-        setConfig(DEFAULT_METRICS_CONFIG);
+        if (isCurrent()) setConfig(DEFAULT_METRICS_CONFIG);
         return;
       }
 
@@ -167,14 +180,17 @@ export function useMetricsConfig(
         ts: Date.now(),
       });
 
+      // Client/platform changed (or a newer request started) while fetching.
+      if (!isCurrent()) return;
+
       const activeConfig = platform === 'google' ? googleMetrics : metaMetrics;
       setConfig(activeConfig);
       setMetaEnabled(mEnabled);
       setGoogleEnabled(gEnabled);
     } catch {
-      setConfig(DEFAULT_METRICS_CONFIG);
+      if (isCurrent()) setConfig(DEFAULT_METRICS_CONFIG);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [clientId, platform, hasOverride]);
 
@@ -255,8 +271,10 @@ export function useMetricsConfig(
     // to take the whole report down, so a failed subscription only disables live updates.
     let channel: ReturnType<typeof supabase.channel> | null = null;
     try {
-      channel = supabase
-        .channel(`client_dashboard_config:${clientId}`)
+      // Per-instance topic (postgres_changes filtering is independent of the
+      // topic name), so each hook owns and removes only its own channel.
+      channel = supabase.channel(`client_dashboard_config:${clientId}:${instanceIdRef.current}`);
+      channel
         .on(
           'postgres_changes',
           {
@@ -270,6 +288,15 @@ export function useMetricsConfig(
         .subscribe();
     } catch (err) {
       console.warn('Metrics config realtime unavailable; live label updates disabled.', err);
+      // Remove the channel created before subscribe() threw, so it does not linger.
+      if (channel) {
+        const failedChannel = channel;
+        try {
+          void supabase.removeChannel(failedChannel).catch(() => {});
+        } catch {
+          // ignore teardown errors of a socket that never opened
+        }
+      }
       channel = null;
     }
 

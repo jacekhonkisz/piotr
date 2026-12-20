@@ -15,12 +15,16 @@ const mockSupabase = {
   }
 };
 
+// jest.mock factories are hoisted above the const above: read it lazily.
 jest.mock('../../lib/supabase', () => ({
-  supabase: mockSupabase
+  get supabase() {
+    return mockSupabase;
+  }
 }));
 
 jest.mock('../../lib/auth', () => ({
-  getCurrentProfile: jest.fn()
+  getCurrentProfile: jest.fn(),
+  clearProfileCache: jest.fn()
 }));
 
 // Test component that uses the auth context
@@ -59,7 +63,7 @@ describe('AuthProvider', () => {
     mockGetCurrentProfile.mockResolvedValue(null);
   });
 
-  it('should render loading state initially', () => {
+  it('should render loading state initially', async () => {
     render(
       <AuthProvider>
         <TestComponent />
@@ -67,6 +71,10 @@ describe('AuthProvider', () => {
     );
 
     expect(screen.getByTestId('loading')).toBeInTheDocument();
+    // Let initialization settle so its state updates happen inside the test.
+    await waitFor(() => {
+      expect(screen.getByTestId('user')).toHaveTextContent('No user');
+    });
   });
 
   it('should handle no user session', async () => {
@@ -277,9 +285,16 @@ describe('AuthProvider', () => {
       error: { message: 'Sign out failed' }
     });
 
+    let capturedAuth: ReturnType<typeof useAuth> | undefined;
+    function CaptureAuth() {
+      capturedAuth = useAuth();
+      return null;
+    }
+
     render(
       <AuthProvider>
         <TestComponent />
+        <CaptureAuth />
       </AuthProvider>
     );
 
@@ -287,13 +302,19 @@ describe('AuthProvider', () => {
       expect(screen.getByTestId('user')).toHaveTextContent('test@example.com');
     });
 
-    const signOutButton = screen.getByTestId('signout');
-    
-    await expect(async () => {
-      await act(async () => {
-        signOutButton.click();
+    // The context's signOut rethrows the Supabase error to its caller.
+    let signOutError: unknown;
+    await act(async () => {
+      await capturedAuth!.signOut().catch((error) => {
+        signOutError = error;
       });
-    }).rejects.toThrow();
+    });
+
+    expect(signOutError).toEqual({ message: 'Sign out failed' });
+    expect(mockSupabase.auth.signOut).toHaveBeenCalled();
+    // Local session state (and the persisted profile cache) is cleared regardless.
+    expect(screen.getByTestId('user')).toHaveTextContent('No user');
+    expect(require('../../lib/auth').clearProfileCache).toHaveBeenCalled();
   });
 
   it('should throw error when useAuth is used outside AuthProvider', () => {

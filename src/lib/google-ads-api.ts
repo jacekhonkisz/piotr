@@ -235,6 +235,18 @@ interface GoogleAdsAdPerformance {
   roas: number;
 }
 
+/**
+ * Conversion data could not be fetched for the period. Thrown (instead of
+ * returning zero conversions next to real spend) so callers don't cache or store
+ * "0 conversions" as truth.
+ */
+export class GoogleAdsConversionsUnavailableError extends Error {
+  constructor(message: string) {
+    super(`Google Ads conversions unavailable: ${message}`);
+    this.name = 'GoogleAdsConversionsUnavailableError';
+  }
+}
+
 export class GoogleAdsAPIService {
   private credentials: GoogleAdsCredentials;
   private client: GoogleAdsApi;
@@ -328,13 +340,20 @@ export class GoogleAdsAPIService {
         retriesLeft: retries
       });
       
-      // Add timeout protection to prevent hanging
+      // Add timeout protection to prevent hanging. The timer is always cleared so
+      // a finished query doesn't leave a pending 30s timer (and a stray rejection).
       const queryPromise = this.customer.query(query);
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Google Ads query timeout after 30 seconds')), 30000);
+        timeoutId = setTimeout(() => reject(new Error('Google Ads query timeout after 30 seconds')), 30000);
       });
       
-      const response = await Promise.race([queryPromise, timeoutPromise]);
+      let response: any;
+      try {
+        response = await Promise.race([queryPromise, timeoutPromise]);
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
       
       // Increment quota counter on success
       this.quotaTracker.dailyCallCount++;
@@ -407,6 +426,9 @@ export class GoogleAdsAPIService {
     // Need to refresh token
     logger.info('🔄 Refreshing access token');
     
+    // Bounded OAuth call: a hung token endpoint must not hang the whole request.
+    const tokenController = new AbortController();
+    const tokenTimeoutId = setTimeout(() => tokenController.abort(), 15000);
     try {
       const response = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
@@ -416,7 +438,8 @@ export class GoogleAdsAPIService {
           client_secret: this.credentials.clientSecret,
           refresh_token: this.credentials.refreshToken,
           grant_type: 'refresh_token'
-        })
+        }),
+        signal: tokenController.signal
       });
       
       if (!response.ok) {
@@ -441,7 +464,12 @@ export class GoogleAdsAPIService {
     } catch (error) {
       logger.error('❌ Error refreshing access token:', error);
       this.tokenCache = null;
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error('Token refresh failed: timed out after 15s');
+      }
       throw error;
+    } finally {
+      clearTimeout(tokenTimeoutId);
     }
   }
   
@@ -753,9 +781,12 @@ export class GoogleAdsAPIService {
       try {
         conversionActions = await this.executeQuery(conversionActionsQuery);
       } catch (error) {
+        // Without the action catalog the result would be "zero conversions" with
+        // spend intact, and caches would store that as truth. Fail instead.
         logger.error('❌ Error fetching conversion actions:', error);
-        logger.warn('⚠️  Continuing with empty conversion actions list');
-        conversionActions = [];
+        throw new GoogleAdsConversionsUnavailableError(
+          `conversion actions query failed: ${error instanceof Error ? error.message : String(error)}`
+        );
       }
       
       // Catalog metadata keyed by normalized action name, used by the parser to
@@ -812,53 +843,22 @@ export class GoogleAdsAPIService {
         WHERE segments.date BETWEEN '${dateStart}' AND '${dateEnd}'
         ORDER BY campaign.id, segments.conversion_action_name
       `;
-      const fallbackCustomerQuery = `
-        SELECT
-          segments.conversion_action_name,
-          segments.date,
-          metrics.all_conversions,
-          metrics.all_conversions_value
-        FROM customer
-        WHERE segments.date BETWEEN '${dateStart}' AND '${dateEnd}'
-        ORDER BY segments.conversion_action_name
-      `;
-      
       let response;
       
       try {
         response = await this.executeQuery(query);
       } catch (error) {
         logger.error('❌ Error executing conversion query:', error);
-        logger.warn('⚠️  Continuing with empty conversion data - will use fallback tracking');
-        response = [];
+        throw new GoogleAdsConversionsUnavailableError(
+          `campaign conversion query failed: ${error instanceof Error ? error.message : String(error)}`
+        );
       }
 
+      // 0 rows from a successful query = no conversions in the period. (The old
+      // customer-level fallback keyed rows by conversion_action_name as if it were
+      // a campaign id, so they never matched any campaign; it has been removed.)
       if (!response || response.length === 0) {
-        logger.warn(
-          '⚠️ Campaign conversion query returned 0 rows, trying customer-level fallback query'
-        );
-        try {
-          const customerRows = await this.executeQuery(fallbackCustomerQuery);
-          if (customerRows?.length) {
-            logger.info(
-              `✅ Customer-level fallback returned ${customerRows.length} conversion rows`
-            );
-          }
-          // Keep original shape expectations below (`row.campaign.id`, `row.campaign.name`)
-          response = (customerRows || []).map((row: any) => ({
-            campaign: {
-              id: String(row.segments?.conversion_action_name || 'customer'),
-              name: String(row.segments?.conversion_action_name || 'customer'),
-            },
-            segments: row.segments,
-            metrics: row.metrics,
-          }));
-        } catch (fallbackErr) {
-          logger.warn(
-            '⚠️ Customer-level fallback conversion query failed',
-            fallbackErr
-          );
-        }
+        logger.info('ℹ️ Campaign conversion query returned 0 rows (no conversions in period)');
       }
       
       const breakdown: { [campaignId: string]: any } = {};
@@ -1125,27 +1125,15 @@ export class GoogleAdsAPIService {
       return breakdown;
       
     } catch (error) {
+      // No "graceful" empty breakdown: that produced campaigns with spend but zero
+      // conversions, which caches/summaries then stored as real data.
       logger.error('❌ Error fetching conversion breakdown:', error);
-      
-      // Graceful degradation: return empty breakdown with debug info
-      // This allows the system to continue functioning with fallback conversion tracking
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      const errorStack = error instanceof Error ? error.stack : undefined;
-      
-      logger.warn('⚠️  Returning empty conversion breakdown due to error - campaigns will use fallback conversion tracking');
-      logger.info('💡 Error details:', { message: errorMessage, stack: errorStack?.substring(0, 200) });
-      
-      return {
-        _debug: {
-          error: true,
-          errorMessage: errorMessage,
-          allActionNames: [],
-          unmappedActions: [],
-          totalActions: 0,
-          unmappedCount: 0,
-          message: 'Error fetching conversion breakdown - using fallback tracking'
-        }
-      };
+      if (error instanceof GoogleAdsConversionsUnavailableError) {
+        throw error;
+      }
+      throw new GoogleAdsConversionsUnavailableError(
+        error instanceof Error ? error.message : 'Unknown error'
+      );
     }
   }
 

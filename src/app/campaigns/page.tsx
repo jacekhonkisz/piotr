@@ -17,6 +17,7 @@ import { useAuth } from '../../components/AuthProvider';
 import { supabase } from '../../lib/supabase';
 import type { Database } from '../../lib/database.types';
 import { CampaignsLoading } from '../../components/LoadingSpinner';
+import { CLIENT_PUBLIC_COLUMNS } from '../../lib/ads-provider-utils';
 
 type Campaign = Database['public']['Tables']['campaigns']['Row'];
 type Client = Database['public']['Tables']['clients']['Row'];
@@ -41,39 +42,46 @@ export default function CampaignsPage() {
   const [dateFilter, setDateFilter] = useState('all');
   const [sortBy, setSortBy] = useState('date_range_start');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const { user, profile } = useAuth();
+  const { user, profile, authLoading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (!user && !loading) {
+    // Wait until auth and the profile are known before redirecting.
+    if (authLoading) return;
+
+    if (!user) {
       router.push('/auth/login');
       return;
     }
 
-    if (profile?.role !== 'client') {
-              router.push(profile?.role === 'admin' ? '/admin' : '/dashboard');
+    if (!profile) {
+      setLoading(false);
       return;
     }
 
-    if (user) {
-      loadCampaigns();
+    if (profile.role !== 'client') {
+      router.push(profile.role === 'admin' ? '/admin' : '/dashboard');
+      return;
     }
-  }, [user, profile, loading, router]);
+
+    loadCampaigns();
+  }, [authLoading, user, profile, router]);
 
   const loadCampaigns = async () => {
     try {
       // Get client data
-      const { data: clientData, error: clientError } = await supabase
+      const { data: clientRow, error: clientError } = await supabase
         .from('clients')
-        .select('*')
+        .select(CLIENT_PUBLIC_COLUMNS)
         .eq('email', user!.email || '')
         .single();
 
-      if (clientError || !clientData) {
+      if (clientError || !clientRow) {
         console.error('Client not found:', clientError);
         return;
       }
 
+      const clientData = clientRow as unknown as Client;
       setClient(clientData);
 
       // Get campaigns for this client

@@ -67,7 +67,7 @@ export default function TokenHealthPage() {
     try {
       const { data: clients, error } = await supabase
         .from('clients')
-        .select('*')
+        .select('id, name, email, api_status, token_health_status, token_expires_at, token_refresh_count, last_token_validation')
         .eq('admin_id', user.id)
         .order('name', { ascending: true });
 

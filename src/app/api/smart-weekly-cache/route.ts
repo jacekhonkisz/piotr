@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSmartWeekCacheData } from '../../../lib/smart-cache-helper';
-import { authenticateRequest, createErrorResponse } from '../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, verifyClientAccess } from '../../../lib/auth-middleware';
 import { matchesBearerSecret } from '../../../lib/shared-secret';
 import logger from '../../../lib/logger';
 
@@ -33,6 +33,12 @@ export async function POST(request: NextRequest) {
     
     if (!clientId) {
       return createErrorResponse('Client ID required', 400);
+    }
+
+    // Ownership check for user requests (automated service/cron calls are trusted)
+    if (user) {
+      const denied = await verifyClientAccess(user, clientId);
+      if (denied) return denied;
     }
     
     logger.info('Data processing', {

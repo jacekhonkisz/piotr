@@ -97,9 +97,14 @@ export async function POST(request: NextRequest) {
         // ✅ FIX: Use the correct token (system_user_token preferred)
         const metaAPI = new MetaAPIService(metaToken!);
 
-        // Fetch campaigns data for the target date
+        const adAccountId = client.ad_account_id.startsWith('act_')
+          ? client.ad_account_id.substring(4)
+          : client.ad_account_id;
+
+        // Fetch campaigns data for the target date. Throws MetaApiError on API
+        // failure, so a failed call never writes a zero row.
         const rawCampaigns = await metaAPI.getCampaignInsights(
-          client.ad_account_id,
+          adAccountId,
           targetDate,
           targetDate
         );
@@ -134,7 +139,10 @@ export async function POST(request: NextRequest) {
             bookingStep3: totals.bookingStep3 + (parseInt(campaign.booking_step_3) || 0),
             reservations: totals.reservations + (parseInt(campaign.reservations) || 0),
             reservationValue: totals.reservationValue + (parseFloat(campaign.reservation_value) || 0),
-            reach: totals.reach + (parseInt(campaign.reach) || 0)
+            // Reach is NOT additive (one person can be reached by several campaigns):
+            // keep the largest campaign reach as a lower bound; replaced below by the
+            // account-level reach from the API when available.
+            reach: Math.max(totals.reach, parseInt(campaign.reach) || 0)
           }), {
             totalClicks: 0,
             totalImpressions: 0,
@@ -152,6 +160,17 @@ export async function POST(request: NextRequest) {
             reservationValue: 0,
             reach: 0
           });
+
+          // Account-level (deduplicated) reach for the day straight from the API.
+          try {
+            const accountInsights = await metaAPI.getAccountInsights(adAccountId, targetDate, targetDate);
+            const accountReach = parseInt(accountInsights?.reach) || 0;
+            if (accountReach > 0) {
+              dailyTotals.reach = accountReach;
+            }
+          } catch (reachError) {
+            console.warn(`⚠️ Account-level reach unavailable for ${client.name}; using max campaign reach (lower bound)`, reachError);
+          }
 
           // Calculate derived metrics
           const averageCTR = dailyTotals.totalImpressions > 0 ? 
@@ -204,7 +223,7 @@ export async function POST(request: NextRequest) {
         const { error: insertError } = await supabaseAdmin!
           .from('daily_kpi_data')
           .upsert(dailyRecord, {
-            onConflict: 'client_id,date'
+            onConflict: 'client_id,date,data_source'
           });
 
         if (insertError) {

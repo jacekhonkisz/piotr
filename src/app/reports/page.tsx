@@ -33,10 +33,9 @@ import { getMonthBoundaries, getWeekBoundaries, getISOWeekStartDate, getWeeksInY
 import { selectMetaPhoneClicks, extractMetaContactFromConversions } from '../../lib/meta-actions-parser';
 import { isCurrentWeekPeriod, parseWeekPeriodId } from '../../lib/week-utils';
 import { cpcFromStats, ctrPercentFromStats } from '../../lib/ctr-from-stats';
-import { getDefaultAdsProvider, hasGoogleAds as clientHasGoogleAds, hasMetaAds as clientHasMetaAds } from '../../lib/ads-provider-utils';
+import { CLIENT_PUBLIC_COLUMNS, getDefaultAdsProvider, hasGoogleAds as clientHasGoogleAds, hasMetaAds as clientHasMetaAds } from '../../lib/ads-provider-utils';
 import { useMetricsConfig } from '../../lib/useMetricsConfig';
 import { useReportSectionNav } from '../../hooks/useReportSectionNav';
-import { META_GRAPH_BASE_URL } from '../../lib/meta-graph-version';
 
 type Client = Database['public']['Tables']['clients']['Row'];
 
@@ -90,11 +89,6 @@ const fetchReportDataUnified = async (params: {
       
       if (platform === 'google') {
         // Client-side: call Google Ads API endpoint directly with forceFresh
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.NEXT_PUBLIC_SUPABASE_URL!,
-          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-        );
         const { data: { session: clientSession } } = await supabase.auth.getSession();
         
         const response = await fetch('/api/fetch-google-ads-live-data', {
@@ -119,11 +113,6 @@ const fetchReportDataUnified = async (params: {
         result = await response.json();
       } else {
         // Meta: call Meta API endpoint directly with forceFresh
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.NEXT_PUBLIC_SUPABASE_URL!,
-          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-        );
         const { data: { session: clientSession } } = await supabase.auth.getSession();
         
         const response = await fetch('/api/fetch-live-data', {
@@ -191,11 +180,6 @@ const fetchReportDataUnified = async (params: {
               forceRefresh: true // ✅ Bypass smart cache for refresh
             });
           } else {
-            const { createClient } = await import('@supabase/supabase-js');
-            const supabase = createClient(
-              process.env.NEXT_PUBLIC_SUPABASE_URL!,
-              process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-            );
             const { data: { session: clientSession } } = await supabase.auth.getSession();
             
             const response = await fetch('/api/fetch-google-ads-live-data', {
@@ -250,11 +234,6 @@ const fetchReportDataUnified = async (params: {
               forceRefresh: false // ✅ Use smart cache by default
             });
           } else {
-            const { createClient } = await import('@supabase/supabase-js');
-            const supabase = createClient(
-              process.env.NEXT_PUBLIC_SUPABASE_URL!,
-              process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-            );
             const { data: { session: clientSession } } = await supabase.auth.getSession();
             
             const response = await fetch('/api/fetch-google-ads-live-data', {
@@ -309,11 +288,6 @@ const fetchReportDataUnified = async (params: {
           });
         } else {
           // Client-side: redirect to API endpoint with authentication
-          const { createClient } = await import('@supabase/supabase-js');
-          const supabase = createClient(
-            process.env.NEXT_PUBLIC_SUPABASE_URL!,
-            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-          );
           const { data: { session: clientSession } } = await supabase.auth.getSession();
           
           const response = await fetch('/api/fetch-google-ads-live-data', {
@@ -615,10 +589,23 @@ function ReportsPageContent() {
     };
   }, [loadingPeriod, activeAdsProvider]);
 
+  // Default platform tab: picked for a new client and re-picked when platform
+  // flags load, unless the user already chose a tab that is still available.
+  const userChoseProviderRef = useRef(false);
+  const defaultedClientIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (selectedClient) {
+    if (!selectedClient) return;
+    const clientChanged = defaultedClientIdRef.current !== selectedClient.id;
+    if (clientChanged) userChoseProviderRef.current = false;
+    defaultedClientIdRef.current = selectedClient.id;
+    const currentProviderAvailable =
+      activeAdsProvider === 'meta'
+        ? clientHasMetaAds(selectedClient, reportFlags)
+        : clientHasGoogleAds(selectedClient, reportFlags);
+    if (clientChanged || !userChoseProviderRef.current || !currentProviderAvailable) {
       setActiveAdsProvider(getDefaultAdsProvider(selectedClient, reportFlags));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedClient?.id, reportFlags]);
 
   // Refresh data when provider changes
@@ -638,6 +625,10 @@ function ReportsPageContent() {
       console.log('⏭️ No client selected, skipping provider change refresh');
       return;
     }
+
+    // Invalidate in-flight loads for the previous provider (every branch below
+    // starts a new load or clears the loading state).
+    loadGenerationRef.current += 1;
 
     // 🔧 FIX: Always refresh for monthly/weekly views - don't check if data exists
     // The old data is for the PREVIOUS provider, so we need fresh data for the NEW provider
@@ -687,7 +678,7 @@ function ReportsPageContent() {
       // Handle different view types
       if (currentViewType === 'custom' && customDateRange.start && customDateRange.end) {
         console.log(`🔄 Provider changed to ${currentProvider}, refreshing custom date data`);
-        await loadCustomDateData(customDateRange.start, customDateRange.end);
+        await loadCustomDateData(customDateRange.start, customDateRange.end, true);
       } else if (currentPeriod && (currentViewType === 'monthly' || currentViewType === 'weekly')) {
         console.log(`🔄 Provider changed to ${currentProvider}, refreshing data for period: ${currentPeriod}`);
         
@@ -711,6 +702,8 @@ function ReportsPageContent() {
           setSelectedPeriod(initialPeriod);
           setLoadingPeriod(initialPeriod);
           await loadPeriodDataWithClient(initialPeriod, currentClient, true, currentProvider, 'provider-switch-smart-cache');
+        } else {
+          setLoadingPeriod(null);
         }
       }
     };
@@ -723,6 +716,10 @@ function ReportsPageContent() {
   
   // Add refs to prevent duplicate calls
   const loadingRef = useRef(false);
+  // Request generation: bumped whenever client, provider, view or period load
+  // changes. Every loader captures it and drops its result when it is stale, so a
+  // late response for a previous client/provider never overwrites current state.
+  const loadGenerationRef = useRef(0);
   const clientLoadingRef = useRef(false);
   const mountedRef = useRef(false);
   const initialClientLoadRef = useRef(false);
@@ -731,12 +728,17 @@ function ReportsPageContent() {
   // Handle client change for admin users
   const handleClientChange = async (newClient: Client) => {
     console.log('🔄 Client changed in reports:', newClient.name);
+    // Invalidate in-flight loads for the previous client.
+    loadGenerationRef.current += 1;
+    userChoseProviderRef.current = false;
     
     // 🔧 CRITICAL FIX: Reset ALL loading states BEFORE switching clients
     // This prevents Layer 1 blocking in loadPeriodDataWithClient
     loadingRef.current = false;
     setApiCallInProgress(false);
     setLoadingPeriod(null);
+    setIsGeneratingAllTimeReport(false);
+    setIsGeneratingCustomReport(false);
     
     // 🔧 CRITICAL FIX: Clear API call trackers to prevent Layer 2 blocking
     if ((window as any).apiCallTracker) {
@@ -759,12 +761,13 @@ function ReportsPageContent() {
       setLoadingPeriod(selectedPeriod);
     }
     
-    // Reload data for the current period with the new client
-    // 🔧 FIX: Use smart cache when switching clients for consistent data sources
-    // Changed from forceClearCache=true to false to use same data source as initial load
+    // Reload data for the current period with the new client.
+    // forceClearCache=true only bypasses the frontend duplicate guards (this
+    // closure still sees the previous apiCallInProgress); the non-refresh reason
+    // keeps the same smart cache/database data source as the initial load.
     if (selectedPeriod) {
       console.log('📊 Reloading data for new client:', newClient.name, '(using smart cache)');
-      await loadPeriodDataWithClient(selectedPeriod, newClient, false, defaultProvider);
+      await loadPeriodDataWithClient(selectedPeriod, newClient, true, defaultProvider, 'client-switch-smart-cache');
     }
   };
 
@@ -781,7 +784,7 @@ function ReportsPageContent() {
   };
 
   // Get client data based on user role and query parameters
-  const getClientData = async (currentUser: any, profileData: any) => {
+  const getClientData = async (currentUser: any, profileData: any): Promise<Client> => {
     // Check if we have a clientId in the URL (for admin users viewing specific client)
     const urlParams = new URLSearchParams(window.location.search);
     const clientIdFromUrl = urlParams.get('clientId') || urlParams.get('clientid');
@@ -792,7 +795,7 @@ function ReportsPageContent() {
       console.log('🔍 Admin viewing specific client:', clientIdFromUrl);
       const { data: clientData, error: clientError } = await supabase
         .from('clients')
-        .select('*')
+        .select(CLIENT_PUBLIC_COLUMNS)
         .eq('id', clientIdFromUrl)
         .single();
 
@@ -801,7 +804,7 @@ function ReportsPageContent() {
         throw new Error('Client not found or access denied');
       }
       
-      return clientData;
+      return clientData as unknown as Client;
       } else {
         // Admin without specific client - find first client with recent data
         console.log('🔍 Admin without clientId - finding client with recent data');
@@ -814,7 +817,7 @@ function ReportsPageContent() {
         // Find clients with data in current month
         const { data: clientsWithData, error: dataError } = await supabase
           .from('daily_kpi_data')
-          .select('client_id, clients!inner(*)')
+          .select(`client_id, clients!inner(${CLIENT_PUBLIC_COLUMNS})`)
           .gte('date', currentMonthStart)
           .lte('date', today)
           .order('date', { ascending: false })
@@ -824,7 +827,7 @@ function ReportsPageContent() {
           const clientWithData = clientsWithData[0]?.clients;
           if (clientWithData) {
             console.log(`✅ Found client with current month data: ${clientWithData.name}`);
-            return clientWithData;
+            return clientWithData as unknown as Client;
           }
         }
         
@@ -835,7 +838,7 @@ function ReportsPageContent() {
         
         const { data: recentDataClients, error: recentError } = await supabase
           .from('daily_kpi_data')
-          .select('client_id, clients!inner(*)')
+          .select(`client_id, clients!inner(${CLIENT_PUBLIC_COLUMNS})`)
           .gte('date', thirtyDaysAgoStr)
           .order('date', { ascending: false })
           .limit(1);
@@ -844,7 +847,7 @@ function ReportsPageContent() {
           const clientWithRecentData = recentDataClients[0]?.clients;
           if (clientWithRecentData) {
             console.log(`✅ Found client with recent data: ${clientWithRecentData.name}`);
-            return clientWithRecentData;
+            return clientWithRecentData as unknown as Client;
           }
         }
         
@@ -852,7 +855,7 @@ function ReportsPageContent() {
         console.log('🔄 No clients with recent data, using first available client');
         const { data: fallbackClient, error: fallbackError } = await supabase
           .from('clients')
-          .select('*')
+          .select(CLIENT_PUBLIC_COLUMNS)
           .order('created_at', { ascending: true })
           .limit(1)
           .single();
@@ -862,14 +865,14 @@ function ReportsPageContent() {
         }
         
         console.log(`⚠️ Using fallback client: ${fallbackClient.name} (may not have current data)`);
-        return fallbackClient;
+        return fallbackClient as unknown as Client;
       }
     } else if (profileData.role === 'client') {
       // Client viewing their own data
       console.log('🔍 Client viewing their own data');
       const { data: clientData, error: clientError } = await supabase
         .from('clients')
-        .select('*')
+        .select(CLIENT_PUBLIC_COLUMNS)
         .eq('email', currentUser.email) // Match by email for client users
         .single();
 
@@ -878,7 +881,7 @@ function ReportsPageContent() {
         throw new Error('Failed to load client data');
       }
       
-      return clientData;
+      return clientData as unknown as Client;
     } else {
       throw new Error('Invalid user role or missing client ID');
     }
@@ -908,10 +911,6 @@ function ReportsPageContent() {
     console.log('📊 Loading all-time data for client:', {
       id: selectedClient.id,
       name: selectedClient.name,
-      email: selectedClient.email,
-      adAccountId: selectedClient.ad_account_id,
-      hasMetaToken: !!selectedClient.meta_access_token,
-      tokenLength: selectedClient.meta_access_token?.length || 0
     });
     
     // Prevent duplicate calls (but allow all-time to override)
@@ -923,12 +922,21 @@ function ReportsPageContent() {
       setApiCallInProgress(false);
     }
 
+    // Request-generation guard: a newer client/provider/period load supersedes this one,
+    // so its late result must not overwrite state (see loadGenerationRef).
+    const loadGeneration = ++loadGenerationRef.current;
+    const isCurrentLoad = () => loadGeneration === loadGenerationRef.current;
+    const guardedSetReports: typeof setReports = (value) => { if (isCurrentLoad()) setReports(value); };
+    const guardedSetLoadingPeriod: typeof setLoadingPeriod = (value) => { if (isCurrentLoad()) setLoadingPeriod(value); };
+    const guardedSetError: typeof setError = (value) => { if (isCurrentLoad()) setError(value); };
+    const guardedSetApiCallInProgress: typeof setApiCallInProgress = (value) => { if (isCurrentLoad()) setApiCallInProgress(value); };
+    const guardedSetIsGeneratingAllTimeReport: typeof setIsGeneratingAllTimeReport = (value) => { if (isCurrentLoad()) setIsGeneratingAllTimeReport(value); };
     try {
       loadingRef.current = true;
-      setApiCallInProgress(true);
-      setLoadingPeriod('all-time');
-      setIsGeneratingAllTimeReport(true);
-      setError(null); // Clear any previous errors
+      guardedSetApiCallInProgress(true);
+      guardedSetLoadingPeriod('all-time');
+      guardedSetIsGeneratingAllTimeReport(true);
+      guardedSetError(null); // Clear any previous errors
       
       // Get session for API calls
       const { data: { session } } = await supabase.auth.getSession();
@@ -936,90 +944,16 @@ function ReportsPageContent() {
         throw new Error('No access token available');
       }
 
-      // For all-time, we need to determine the effective start date
-      // First, get campaign creation dates to find the earliest campaign
-      console.log('🔍 Getting campaign creation dates to determine effective start date...');
-      
-      const adAccountId = selectedClient.ad_account_id.startsWith('act_') 
-        ? selectedClient.ad_account_id.substring(4)
-        : selectedClient.ad_account_id;
-      
-      // Get campaigns to find earliest creation date with better error handling
-      let earliestCampaignDate = null;
-      let campaignsData = null;
-      
-      try {
-        const campaignsResponse = await fetch(`${META_GRAPH_BASE_URL}/act_${adAccountId}/campaigns?access_token=${selectedClient.meta_access_token}&fields=id,name,created_time,status`, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session.access_token}`
-          }
-        });
-
-        if (campaignsResponse.ok) {
-          campaignsData = await campaignsResponse.json();
-          if (campaignsData.data && campaignsData.data.length > 0) {
-            console.log(`📊 Found ${campaignsData.data.length} campaigns in account`);
-            
-            // Find the earliest campaign creation date
-            const campaignDates = campaignsData.data.map((c: any) => new Date(c.created_time));
-            earliestCampaignDate = new Date(Math.min(...campaignDates));
-            console.log(`📅 Earliest campaign created: ${earliestCampaignDate.toISOString().split('T')[0]}`);
-            
-            // Log campaign details for debugging
-            campaignsData.data.forEach((campaign: any) => {
-              const createdDate = new Date(campaign.created_time);
-              console.log(`📊 Campaign: ${campaign.name} (${campaign.id}) - Created: ${createdDate.toISOString().split('T')[0]}, Status: ${campaign.status}`);
-            });
-          } else {
-            console.log('⚠️ No campaigns found in account');
-          }
-        } else {
-          console.log(`⚠️ Failed to fetch campaigns: ${campaignsResponse.status} ${campaignsResponse.statusText}`);
-        }
-      } catch (campaignError) {
-        console.log('⚠️ Error fetching campaigns:', campaignError);
-        // Continue with fallback logic
-      }
-
-      // Calculate effective start date with improved logic
+      // All-time range: Meta API only serves the last 37 months, so that limit is
+      // the effective start date. (Ad platform tokens never reach the browser, so
+      // campaign creation dates are not looked up here.)
       const currentDate = new Date();
-      const maxPastDate = new Date();
-      maxPastDate.setMonth(maxPastDate.getMonth() - 37); // Meta API limit: 37 months
-      
-      // Get client's business start date (when they were created in the system)
-      const clientStartDate = new Date(selectedClient.created_at);
-      console.log(`📅 Client business start date: ${clientStartDate.toISOString().split('T')[0]}`);
-      console.log(`📅 Meta API limit date: ${maxPastDate.toISOString().split('T')[0]}`);
-      
-      // Use the earliest campaign date if available, otherwise use client start date
-      let effectiveStartDate;
-      if (earliestCampaignDate) {
-        // Use the earliest campaign date as the start date
-        effectiveStartDate = earliestCampaignDate;
-        console.log(`📅 Using campaign-based start date: ${effectiveStartDate.toISOString().split('T')[0]}`);
-      } else {
-        // Fallback to client start date
-        effectiveStartDate = clientStartDate;
-        console.log(`📅 Using client-based start date: ${effectiveStartDate.toISOString().split('T')[0]}`);
-      }
-      
-      // Use the 37-month Meta API limit as the effective start date for all-time requests
-      // This ensures we get the maximum available data without hitting API limits
       const metaApiLimitDate = new Date();
       metaApiLimitDate.setMonth(metaApiLimitDate.getMonth() - 37);
-      
-      // For all-time requests, ALWAYS use the 37-month limit to avoid API errors
-      // This is the maximum historical data available from Meta API
-      effectiveStartDate = metaApiLimitDate;
-      
-      console.log(`📅 All-time date calculation (37-month limit enforced):`, {
-        originalEffectiveStart: effectiveStartDate.toISOString().split('T')[0],
-        metaApiLimit: metaApiLimitDate.toISOString().split('T')[0],
-        finalStart: effectiveStartDate.toISOString().split('T')[0],
-        reason: 'Using 37-month Meta API limit for all-time requests'
-      });
+      const clientStartDate = selectedClient.created_at ? new Date(selectedClient.created_at) : null;
+      console.log(`📅 Client business start date: ${clientStartDate ? clientStartDate.toISOString().split('T')[0] : 'unknown'}`);
+
+      const effectiveStartDate = metaApiLimitDate;
       
       console.log(`📅 Effective start date: ${effectiveStartDate.toISOString().split('T')[0]}`);
       
@@ -1238,7 +1172,7 @@ function ReportsPageContent() {
           console.log('✅ Successfully loaded all-time data with meaningful spend information');
         }
         
-        setReports(prev => {
+        guardedSetReports(prev => {
           const newReports = { ...prev, 'all-time': report };
           console.log('💾 Updated reports state:', newReports);
           return newReports;
@@ -1258,7 +1192,7 @@ function ReportsPageContent() {
         };
         
         console.log('💾 Setting empty all-time report due to API failure');
-        setReports(prev => ({ ...prev, 'all-time': emptyReport }));
+        guardedSetReports(prev => ({ ...prev, 'all-time': emptyReport }));
       }
 
     } catch (error) {
@@ -1285,7 +1219,7 @@ function ReportsPageContent() {
       }
       
       console.log(`❌ Error details: ${errorMessage} - ${errorDetails}`);
-      setError(`${errorMessage}. ${errorDetails}`);
+      guardedSetError(`${errorMessage}. ${errorDetails}`);
       
       // Show empty report instead of completely failing
       const emptyReport: MonthlyReport | WeeklyReport = {
@@ -1297,17 +1231,17 @@ function ReportsPageContent() {
       };
       
       console.log('💾 Setting empty all-time report due to error');
-      setReports(prev => ({ ...prev, 'all-time': emptyReport }));
+      guardedSetReports(prev => ({ ...prev, 'all-time': emptyReport }));
     } finally {
-      loadingRef.current = false;
-      setApiCallInProgress(false);
-      setLoadingPeriod(null);
-      setIsGeneratingAllTimeReport(false);
+      if (isCurrentLoad()) loadingRef.current = false;
+      guardedSetApiCallInProgress(false);
+      guardedSetLoadingPeriod(null);
+      guardedSetIsGeneratingAllTimeReport(false);
     }
   };
 
   // Load custom date range data
-  const loadCustomDateData = async (startDate: string, endDate: string) => {
+  const loadCustomDateData = async (startDate: string, endDate: string, force: boolean = false) => {
     if (!client) {
       console.log('⚠️ Client not loaded yet, cannot load custom date data');
       return;
@@ -1315,17 +1249,26 @@ function ReportsPageContent() {
 
     console.log('📊 Loading custom date data:', { startDate, endDate });
     
-    // Prevent duplicate calls
-    if (loadingRef.current || apiCallInProgress) {
+    // Prevent duplicate calls (unless a provider switch supersedes the running load)
+    if (!force && (loadingRef.current || apiCallInProgress)) {
       console.log('⚠️ Already loading data, skipping duplicate call');
       return;
     }
 
+    // Request-generation guard: a newer client/provider/period load supersedes this one,
+    // so its late result must not overwrite state (see loadGenerationRef).
+    const loadGeneration = ++loadGenerationRef.current;
+    const isCurrentLoad = () => loadGeneration === loadGenerationRef.current;
+    const guardedSetReports: typeof setReports = (value) => { if (isCurrentLoad()) setReports(value); };
+    const guardedSetLoadingPeriod: typeof setLoadingPeriod = (value) => { if (isCurrentLoad()) setLoadingPeriod(value); };
+    const guardedSetError: typeof setError = (value) => { if (isCurrentLoad()) setError(value); };
+    const guardedSetApiCallInProgress: typeof setApiCallInProgress = (value) => { if (isCurrentLoad()) setApiCallInProgress(value); };
+    const guardedSetIsGeneratingCustomReport: typeof setIsGeneratingCustomReport = (value) => { if (isCurrentLoad()) setIsGeneratingCustomReport(value); };
     try {
       loadingRef.current = true;
-      setApiCallInProgress(true);
-      setLoadingPeriod('custom');
-      setIsGeneratingCustomReport(true);
+      guardedSetApiCallInProgress(true);
+      guardedSetLoadingPeriod('custom');
+      guardedSetIsGeneratingCustomReport(true);
       
       // Get session for API calls
       const { data: { session } } = await supabase.auth.getSession();
@@ -1438,7 +1381,7 @@ function ReportsPageContent() {
       };
 
       console.log('💾 Setting custom date report:', report);
-      setReports(prev => ({ ...prev, 'custom': report }));
+      guardedSetReports(prev => ({ ...prev, 'custom': report }));
 
     } catch (error) {
       console.error('❌ Error loading custom date data:', error);
@@ -1455,7 +1398,7 @@ function ReportsPageContent() {
         }
       }
       
-      setError(errorMessage);
+      guardedSetError(errorMessage);
       
       // Show empty report instead of completely failing
       const emptyReport: MonthlyReport | WeeklyReport = {
@@ -1467,12 +1410,12 @@ function ReportsPageContent() {
       };
       
       console.log('💾 Setting empty custom report due to error');
-      setReports(prev => ({ ...prev, 'custom': emptyReport }));
+      guardedSetReports(prev => ({ ...prev, 'custom': emptyReport }));
     } finally {
-      loadingRef.current = false;
-      setApiCallInProgress(false);
-      setLoadingPeriod(null);
-      setIsGeneratingCustomReport(false);
+      if (isCurrentLoad()) loadingRef.current = false;
+      guardedSetApiCallInProgress(false);
+      guardedSetLoadingPeriod(null);
+      guardedSetIsGeneratingCustomReport(false);
     }
   };
 
@@ -1710,6 +1653,14 @@ function ReportsPageContent() {
       return;
     }
     
+    // Request-generation guard: a newer client/provider/period load supersedes this one,
+    // so its late result must not overwrite state (see loadGenerationRef).
+    const loadGeneration = ++loadGenerationRef.current;
+    const isCurrentLoad = () => loadGeneration === loadGenerationRef.current;
+    const guardedSetReports: typeof setReports = (value) => { if (isCurrentLoad()) setReports(value); };
+    const guardedSetLoadingPeriod: typeof setLoadingPeriod = (value) => { if (isCurrentLoad()) setLoadingPeriod(value); };
+    const guardedSetError: typeof setError = (value) => { if (isCurrentLoad()) setError(value); };
+    const guardedSetApiCallInProgress: typeof setApiCallInProgress = (value) => { if (isCurrentLoad()) setApiCallInProgress(value); };
     // Track this call immediately
     (window as any).apiCallTracker[callKey] = now;
     console.log('✅ ALLOWED: API call proceeding', { periodId, effectivePlatform, callKey });
@@ -1754,7 +1705,7 @@ function ReportsPageContent() {
         generated_at: new Date().toISOString(),
         campaigns: []
       };
-      setReports(prev => ({ ...prev, [periodId]: emptyReport }));
+      guardedSetReports(prev => ({ ...prev, [periodId]: emptyReport }));
       return;
     }
 
@@ -1778,7 +1729,7 @@ function ReportsPageContent() {
         generated_at: new Date().toISOString(),
         campaigns: []
       };
-      setReports(prev => ({ ...prev, [periodId]: emptyReport }));
+      guardedSetReports(prev => ({ ...prev, [periodId]: emptyReport }));
       return;
     }
 
@@ -1788,9 +1739,9 @@ function ReportsPageContent() {
 
     try {
       loadingRef.current = true;
-      setApiCallInProgress(true);
-      setLoadingPeriod(periodId);
-      setError(null);
+      guardedSetApiCallInProgress(true);
+      guardedSetLoadingPeriod(periodId);
+      guardedSetError(null);
       console.log(`📡 Loading data for ${activeViewType} period: ${periodId}`);
       console.log(`👤 Using explicit client:`, clientData);
       console.log(`🎯 Data source: ${isCurrentPeriod ? 'LIVE API (current period)' : 'API (previous period)'}`);
@@ -1862,63 +1813,6 @@ function ReportsPageContent() {
     
       // All clients now use real data - demo client logic removed for production deployment
       console.log(`🔍 Client ID: ${clientData?.id} - using real data`);
-      if (false) { // Demo logic disabled for production
-        console.log(`🎭 Demo client, skipping API call and showing demo data`);
-        
-        // Show demo data for demo client
-        const demoCampaigns: Campaign[] = [
-          {
-            id: `demo-campaign-1-${periodId}`,
-            campaign_id: 'demo-campaign-1',
-            campaign_name: 'Summer Sale Campaign',
-            spend: 2450.75,
-            impressions: 125000,
-            clicks: 3125,
-            conversions: 156,
-            ctr: 2.5,
-            cpc: 0.78,
-            cpa: 15.71,
-            frequency: 2.34,
-            reach: 53420,
-            landing_page_view: 2845,
-            ad_type: 'IMAGE',
-            objective: 'CONVERSIONS'
-          },
-          {
-            id: `demo-campaign-2-${periodId}`,
-            campaign_id: 'demo-campaign-2',
-            campaign_name: 'Brand Awareness Drive',
-            spend: 1875.50,
-            impressions: 98750,
-            clicks: 2468,
-            conversions: 89,
-            ctr: 2.1,
-            cpc: 0.76,
-            cpa: 21.07,
-            frequency: 1.89,
-            reach: 52230,
-            landing_page_view: 2156,
-            ad_type: 'VIDEO',
-            objective: 'LEAD_GENERATION'
-          }
-        ];
-
-        const demoReport: MonthlyReport | WeeklyReport = {
-          id: periodId,
-          date_range_start: periodStartDate,
-          date_range_end: periodEndDate,
-          generated_at: new Date().toISOString(),
-          campaigns: demoCampaigns
-        };
-
-        console.log('💾 Setting demo report in state:', demoReport);
-        setReports(prev => {
-          const newState = { ...prev, [periodId]: demoReport };
-          console.log('💾 New reports state:', newState);
-          return newState;
-        });
-        return;
-      }
     
       // Make API call for the specific period
       const requestBody = {
@@ -2005,7 +1899,7 @@ function ReportsPageContent() {
         console.error(`❌ StandardizedDataFetcher failed for ${periodId}:`, errorReason);
         
         // Show error message
-        setError(`Failed to load ${effectivePlatform} data for ${periodId}: ${errorReason}`);
+        guardedSetError(`Failed to load ${effectivePlatform} data for ${periodId}: ${errorReason}`);
         
         // Add empty period if fetch fails
         const emptyReport: MonthlyReport | WeeklyReport = {
@@ -2017,8 +1911,8 @@ function ReportsPageContent() {
         };
 
         console.log(`💾 Setting empty report for failed ${periodId}:`, emptyReport);
-        setReports(prev => ({ ...prev, [periodId]: emptyReport }));
-        setLoadingPeriod(null); // Clear loading after setting empty state
+        guardedSetReports(prev => ({ ...prev, [periodId]: emptyReport }));
+        guardedSetLoadingPeriod(null); // Clear loading after setting empty state
         return;
       }
 
@@ -2334,7 +2228,7 @@ function ReportsPageContent() {
       
       // 🔧 FIX: Set reports AND clear loading in same state update batch
       // This prevents the "Brak danych" flash between loading and data display
-      setReports(prev => {
+      guardedSetReports(prev => {
         const newState = { ...prev, [periodId]: report };
         console.log('💾 Updated reports state:', {
           periodId,
@@ -2348,8 +2242,8 @@ function ReportsPageContent() {
       
       // 🔧 FIX: Clear loading state IMMEDIATELY after setReports (same tick)
       // This ensures React batches both updates together
-      setLoadingPeriod(null);
-      setError(null);
+      guardedSetLoadingPeriod(null);
+      guardedSetError(null);
       console.log('✅ Data loaded and loading state cleared for:', periodId);
       
     } catch (error) {
@@ -2367,7 +2261,7 @@ function ReportsPageContent() {
       
       // Check if it's a timeout error
       if (error instanceof Error && error.message.includes('timeout')) {
-        setError(`API request timed out for ${periodId}. This might be due to Meta API being slow or the date range having no data. Please try again or select a different period.`);
+        guardedSetError(`API request timed out for ${periodId}. This might be due to Meta API being slow or the date range having no data. Please try again or select a different period.`);
       }
       
       if (isCurrentMonth) {
@@ -2382,14 +2276,14 @@ function ReportsPageContent() {
         };
 
         console.log('💾 Setting empty report for current month API failure:', emptyReport);
-        setReports(prev => ({ ...prev, [periodId]: emptyReport }));
-        setLoadingPeriod(null); // Clear loading after setting error state
+        guardedSetReports(prev => ({ ...prev, [periodId]: emptyReport }));
+        guardedSetLoadingPeriod(null); // Clear loading after setting error state
         
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         if (errorMessage.includes('timeout')) {
-          setError(`Current month data loading timed out. This can happen with live Meta API calls. Please try refreshing the page or contact support if the issue persists.`);
+          guardedSetError(`Current month data loading timed out. This can happen with live Meta API calls. Please try refreshing the page or contact support if the issue persists.`);
         } else {
-          setError(`API Error for current month: ${errorMessage}. Please try again or contact support.`);
+          guardedSetError(`API Error for current month: ${errorMessage}. Please try again or contact support.`);
         }
       } else {
         // ❌ REMOVED: No more mockup fallback data!
@@ -2406,17 +2300,17 @@ function ReportsPageContent() {
         };
 
         console.log('💾 Setting empty report for previous period:', { periodId, reason: 'No data in database - run background collection' });
-        setReports(prev => ({ ...prev, [periodId]: emptyReport }));
-        setLoadingPeriod(null);
+        guardedSetReports(prev => ({ ...prev, [periodId]: emptyReport }));
+        guardedSetLoadingPeriod(null);
         
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        setError(`No data available for ${periodId}. Historical data needs to be collected. (${errorMessage})`);
+        guardedSetError(`No data available for ${periodId}. Historical data needs to be collected. (${errorMessage})`);
       }
     } finally {
       // 🔧 FIX: Only reset refs and API state, NOT loading period
       // Loading period is cleared in try block (success) or catch block (error)
-      loadingRef.current = false;
-      setApiCallInProgress(false);
+      if (isCurrentLoad()) loadingRef.current = false;
+      guardedSetApiCallInProgress(false);
       // Note: setLoadingPeriod is handled in try/catch blocks to ensure proper batching
     }
   };
@@ -2635,63 +2529,6 @@ function ReportsPageContent() {
         
           // All clients now use real data - demo client logic removed for production deployment
           console.log(`🔍 Client ID: ${clientData?.id} - using real data`);
-          if (false) { // Demo logic disabled for production
-            console.log(`🎭 Demo client, skipping API call and showing demo data`);
-            
-            // Show demo data for demo client (same logic as original)
-            const demoCampaigns: Campaign[] = [
-              {
-                id: `demo-campaign-1-${periodId}`,
-                campaign_id: 'demo-campaign-1',
-                campaign_name: 'Summer Sale Campaign',
-                spend: 2450.75,
-                impressions: 125000,
-                clicks: 3125,
-                conversions: 156,
-                ctr: 2.5,
-                cpc: 0.78,
-                cpa: 15.71,
-                frequency: 2.34,
-                reach: 53420,
-                landing_page_view: 2845,
-                ad_type: 'IMAGE',
-                objective: 'CONVERSIONS'
-              },
-              {
-                id: `demo-campaign-2-${periodId}`,
-                campaign_id: 'demo-campaign-2',
-                campaign_name: 'Brand Awareness Drive',
-                spend: 1875.50,
-                impressions: 98750,
-                clicks: 2468,
-                conversions: 89,
-                ctr: 2.1,
-                cpc: 0.76,
-                cpa: 21.07,
-                frequency: 1.89,
-                reach: 52230,
-                landing_page_view: 2156,
-                ad_type: 'VIDEO',
-                objective: 'LEAD_GENERATION'
-              }
-            ];
-
-            const demoReport: MonthlyReport | WeeklyReport = {
-              id: periodId,
-              date_range_start: periodStartDate,
-              date_range_end: periodEndDate,
-              generated_at: new Date().toISOString(),
-              campaigns: demoCampaigns
-            };
-
-            console.log('💾 Setting demo report in state:', demoReport);
-            setReports(prev => {
-              const newState = { ...prev, [periodId]: demoReport };
-              console.log('💾 New reports state:', newState);
-              return newState;
-            });
-            return;
-          }
         
           // Make API call for the specific period - FIXED: Respect database for historical periods
           // Check if this is the current period (month or week)
@@ -3273,26 +3110,6 @@ function ReportsPageContent() {
     nav.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
   }, [activeSection]);
 
-  console.log('🔍 Selected report logic:', {
-    viewType,
-    selectedPeriod,
-    allTimeReport: reports['all-time'],
-    customReport: reports['custom'],
-    periodReport: selectedPeriod ? reports[selectedPeriod] : null,
-    finalSelectedReport: selectedReport,
-    allReportKeys: Object.keys(reports)
-  });
-
-  // Debug selected report
-  console.log('🔍 Selected report debug:', {
-    selectedPeriod,
-    hasSelectedReport: !!selectedReport,
-    reportId: selectedReport?.id,
-    campaignsCount: selectedReport?.campaigns?.length || 0,
-    campaigns: selectedReport?.campaigns || [],
-    allReports: Object.keys(reports),
-    reportsState: reports
-  });
 
   // Calculate totals for selected period
   const getSelectedPeriodTotals = () => {
@@ -3533,8 +3350,7 @@ function ReportsPageContent() {
           id: clientData.id,
           name: clientData.name,
           email: clientData.email,
-          adAccountId: clientData.ad_account_id,
-          hasMetaToken: !!clientData.meta_access_token
+          adAccountId: clientData.ad_account_id
         });
         initialClientLoadRef.current = true;
 
@@ -3650,14 +3466,19 @@ function ReportsPageContent() {
     }
   }, [viewType, selectedClient]);
 
-  // Keyboard support for period navigation
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+  // Keyboard support for period navigation.
+  // The handler is re-created every render (it reads current state) but kept in a
+  // ref, so the window listener is registered once instead of on every render.
+  const keyDownHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyDownHandlerRef.current = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         return; // Don't interfere with form inputs
       }
 
-      if ((viewType === 'monthly' || viewType === 'weekly') && selectedPeriod && availablePeriods.length > 0) {
+      // Same rule as the on-screen controls: no period switching while loading.
+      const busy = loadingPeriod !== null || apiCallInProgress;
+
+      if (!busy && (viewType === 'monthly' || viewType === 'weekly') && selectedPeriod && availablePeriods.length > 0) {
         const currentIndex = availablePeriods.indexOf(selectedPeriod);
         
         if (e.key === 'ArrowLeft' && currentIndex < availablePeriods.length - 1) {
@@ -3692,11 +3513,12 @@ function ReportsPageContent() {
         e.preventDefault();
         generateDevReport();
       }
-    };
-
+  };
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => keyDownHandlerRef.current(e);
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewType, selectedPeriod, availablePeriods, reports, dropdownOpen, generateDevReport]);
+  }, []);
 
   if (loading) {
     return <ReportsLoading />;
@@ -3721,6 +3543,14 @@ function ReportsPageContent() {
     loadingPeriod === null;
   const canStepNewer =
     !!selectedPeriod && availablePeriods.indexOf(selectedPeriod) > 0 && loadingPeriod === null;
+  // Platform, view and period controls are disabled while a load is running, so a
+  // second request cannot race the first one.
+  const controlsBusy = loadingPeriod !== null || apiCallInProgress;
+  const selectProvider = (provider: 'meta' | 'google') => {
+    if (controlsBusy || provider === activeAdsProvider) return;
+    userChoseProviderRef.current = true;
+    setActiveAdsProvider(provider);
+  };
 
   /**
    * Platform toggle, view type and period stepper. The desktop sidebar (≥ lg) renders the
@@ -3739,10 +3569,10 @@ function ReportsPageContent() {
       dark
         ? `flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
             active ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-white'
-          }`
+          } disabled:cursor-not-allowed disabled:opacity-50`
         : `flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium transition ${
             active ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500'
-          }`;
+          } disabled:cursor-not-allowed disabled:opacity-50`;
     const stepBtn = dark
       ? 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/10 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30'
       : 'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-30';
@@ -3753,7 +3583,8 @@ function ReportsPageContent() {
           <div className={dark ? 'mt-3 flex rounded-lg bg-white/5 p-0.5' : 'flex rounded-lg bg-slate-100 p-1'}>
             <button
               type="button"
-              onClick={() => setActiveAdsProvider('meta')}
+              onClick={() => selectProvider('meta')}
+              disabled={controlsBusy}
               className={toggleBtn(activeAdsProvider === 'meta')}
               aria-pressed={activeAdsProvider === 'meta'}
             >
@@ -3762,7 +3593,8 @@ function ReportsPageContent() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveAdsProvider('google')}
+              onClick={() => selectProvider('google')}
+              disabled={controlsBusy}
               className={toggleBtn(activeAdsProvider === 'google')}
               aria-pressed={activeAdsProvider === 'google'}
             >
@@ -3784,7 +3616,7 @@ function ReportsPageContent() {
               key={id}
               type="button"
               onClick={() => handleViewTypeChange(id)}
-              disabled={id === 'all-time' && isGeneratingAllTimeReport}
+              disabled={controlsBusy || (id === 'all-time' && isGeneratingAllTimeReport)}
               aria-pressed={viewType === id}
               className={
                 dark
@@ -3792,10 +3624,10 @@ function ReportsPageContent() {
                       viewType === id
                         ? 'bg-white/15 text-white ring-1 ring-white/20'
                         : 'text-slate-400 hover:bg-white/10 hover:text-white'
-                    } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''}`
+                    } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''} disabled:cursor-not-allowed disabled:opacity-50`
                   : `flex min-h-[40px] items-center justify-center rounded-md px-1 text-[12px] font-medium leading-tight transition ${
                       viewType === id ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500'
-                    } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''}`
+                    } ${id === 'all-time' && isGeneratingAllTimeReport ? 'cursor-wait opacity-50' : ''} disabled:cursor-not-allowed disabled:opacity-50`
               }
             >
               {id === 'all-time' && isGeneratingAllTimeReport ? (

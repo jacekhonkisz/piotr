@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../../../components/AuthProvider';
 import { supabase } from '../../../lib/supabase';
 import { getReportById } from '../../../lib/database';
+import { CLIENT_PUBLIC_COLUMNS } from '../../../lib/ads-provider-utils';
 import type { Database } from '../../../lib/database.types';
 
 type Report = Database['public']['Tables']['reports']['Row'];
@@ -33,43 +34,83 @@ export default function IndividualReportPage() {
   const [client, setClient] = useState<Client | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const { user, profile } = useAuth();
+  const { user, profile, authLoading } = useAuth();
   const router = useRouter();
   const params = useParams();
 
   useEffect(() => {
-    if (!user && !loading) {
+    // Wait until auth and the profile are known before deciding anything.
+    if (authLoading) return;
+
+    if (!user) {
       router.push('/auth/login');
       return;
     }
 
-    if (profile?.role !== 'client') {
-              router.push(profile?.role === 'admin' ? '/admin' : '/dashboard');
+    if (!profile) {
+      setError('Nie udało się wczytać profilu użytkownika');
+      setLoading(false);
       return;
     }
 
-    if (user && params.id) {
-      loadReport(params.id as string);
+    // Clients see their own reports; admins may open any client's report.
+    if (profile.role !== 'client' && profile.role !== 'admin') {
+      router.push('/dashboard');
+      return;
     }
-  }, [user, profile, params.id, router]);
 
-  const loadReport = async (reportId: string) => {
+    if (params.id) {
+      loadReport(params.id as string, profile.role === 'admin');
+    }
+  }, [authLoading, user, profile, params.id, router]);
+
+  const loadReport = async (reportId: string, isAdmin: boolean) => {
     try {
       setLoading(true);
       setError(null);
 
+      if (isAdmin) {
+        // Admin: the report decides which client it belongs to.
+        if (reportId.startsWith('live-data-')) {
+          setError('Live data reports are only available to the client account');
+          return;
+        }
+
+        const reportWithCampaigns = await getReportById(reportId);
+        if (!reportWithCampaigns) {
+          setError('Report not found');
+          return;
+        }
+
+        const { data: reportClient, error: reportClientError } = await supabase
+          .from('clients')
+          .select(CLIENT_PUBLIC_COLUMNS)
+          .eq('id', reportWithCampaigns.client_id)
+          .single();
+
+        if (reportClientError || !reportClient) {
+          setError('Client not found');
+          return;
+        }
+
+        setClient(reportClient as unknown as Client);
+        setReport(reportWithCampaigns);
+        return;
+      }
+
       // First get the client data
-      const { data: clientData, error: clientError } = await supabase
+      const { data: clientRow, error: clientError } = await supabase
         .from('clients')
-        .select('*')
+        .select(CLIENT_PUBLIC_COLUMNS)
         .eq('email', user!.email || '')
         .single();
 
-      if (clientError || !clientData) {
+      if (clientError || !clientRow) {
         setError('Client not found');
         return;
       }
 
+      const clientData = clientRow as unknown as Client;
       setClient(clientData);
 
       // For live data reports, fetch from Meta API
@@ -282,7 +323,7 @@ export default function IndividualReportPage() {
             <div className="flex items-center space-x-4">
               {report.id.startsWith('live-data-') && (
                 <button
-                  onClick={() => loadReport(report.id)}
+                  onClick={() => loadReport(report.id, profile?.role === 'admin')}
                   className="flex items-center px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
                   title="Refresh live data"
                 >

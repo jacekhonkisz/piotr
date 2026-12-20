@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticateRequest, createErrorResponse } from '../../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, requireAdmin } from '../../../../lib/auth-middleware';
 import { createClient } from '@supabase/supabase-js';
 import logger from '../../../../lib/logger';
 
@@ -14,6 +14,9 @@ export async function POST(request: NextRequest) {
     const authResult = await authenticateRequest(request);
     if (!authResult.success || !authResult.user) {
       return createErrorResponse(authResult.error || 'Authentication failed', 401);
+    }
+    if (!requireAdmin(authResult.user)) {
+      return createErrorResponse('Admin access required', 403);
     }
 
     logger.info('Google Ads health test initiated by:', authResult.user.email);

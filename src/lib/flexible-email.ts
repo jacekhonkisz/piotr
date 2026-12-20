@@ -69,14 +69,17 @@ export type EmailProvider = 'resend' | 'gmail' | 'custom_smtp' | 'auto';
 
 export class FlexibleEmailService {
   private static instance: FlexibleEmailService;
-  private resend: Resend;
+  // null when RESEND_API_KEY is missing; the Resend SDK throws on an empty key,
+  // which used to make the whole service unusable (e.g. Gmail-only setups).
+  private resend: Resend | null;
   private gmailTransporter!: nodemailer.Transporter;
   private customSmtpTransporter: nodemailer.Transporter | null = null;
   private rateLimiter: RateLimiter;
   private defaultProvider: EmailProvider;
 
   constructor() {
-    this.resend = new Resend(sanitizeEnvValue(process.env.RESEND_API_KEY));
+    const resendKey = sanitizeEnvValue(process.env.RESEND_API_KEY);
+    this.resend = resendKey ? new Resend(resendKey) : null;
     this.defaultProvider = (sanitizeEnvValue(process.env.EMAIL_PROVIDER) as EmailProvider) || 'auto';
     
     if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
@@ -312,7 +315,7 @@ export class FlexibleEmailService {
   }
 
   private async sendViaResend(emailData: EmailData): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    if (!sanitizeEnvValue(process.env.RESEND_API_KEY)) {
+    if (!this.resend || !sanitizeEnvValue(process.env.RESEND_API_KEY)) {
       return { success: false, error: 'Resend nie jest skonfigurowany — brak RESEND_API_KEY.' };
     }
 

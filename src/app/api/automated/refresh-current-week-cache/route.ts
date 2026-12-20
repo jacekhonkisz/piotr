@@ -3,7 +3,10 @@ import { createClient } from '@supabase/supabase-js';
 import logger from '../../../../lib/logger';
 import { getCurrentWeekInfo } from '../../../../lib/week-utils';
 import { verifyCronAuth, createUnauthorizedResponse } from '../../../../lib/cron-auth';
-import { internalBearerHeader } from '../../../../lib/shared-secret';
+import { getSmartWeekCacheData } from '../../../../lib/smart-cache-helper';
+
+// Refreshes run in-process now (they used to call the wrong host and did nothing).
+export const maxDuration = 300;
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -112,41 +115,22 @@ export async function POST(request: NextRequest) {
               };
             }
             
-            // Call smart weekly cache API to refresh
-            const baseUrl = process.env.NODE_ENV === 'production' 
-              ? process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('/rest/v1', '')
-              : 'http://localhost:3000';
-            
-            const response = await fetch(`${baseUrl}/api/smart-weekly-cache`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                // ✅ FIX: Use CRON_SECRET for internal cron calls
-                'Authorization': internalBearerHeader()
-              },
-              body: JSON.stringify({ 
-                clientId: client.id,
-                forceRefresh: true 
-              })
-            });
-            
-            if (response.ok) {
-              const data = await response.json();
-              if (data.success) {
-                console.log(`✅ Successfully refreshed weekly cache for ${client.name}`);
-                successCount++;
-                return {
-                  clientId: client.id,
-                  clientName: client.name,
-                  status: 'success',
-                  campaignCount: data.data?.campaigns?.length || 0
-                };
-              } else {
-                throw new Error(data.error || 'Unknown error');
-              }
-            } else {
-              throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            // Refresh in-process (same code /api/smart-weekly-cache runs). The old
+            // HTTP call posted to NEXT_PUBLIC_SUPABASE_URL in production, sending
+            // the cron secret to the Supabase host instead of this app.
+            const data: any = await getSmartWeekCacheData(client.id, true);
+            if (!data?.success) {
+              throw new Error(data?.error || 'Weekly smart cache refresh returned no data');
             }
+
+            console.log(`✅ Successfully refreshed weekly cache for ${client.name}`);
+            successCount++;
+            return {
+              clientId: client.id,
+              clientName: client.name,
+              status: 'success',
+              campaignCount: data.data?.campaigns?.length || 0
+            };
             
           } catch (error) {
             console.error(`❌ Attempt ${attempt} failed for ${client.name}:`, error);

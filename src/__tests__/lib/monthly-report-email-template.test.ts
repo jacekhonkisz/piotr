@@ -49,6 +49,11 @@ const reportData = {
   totalValue: 639279,
 };
 
+// The Resend SDK throws in FlexibleEmailService's constructor without a key.
+// Only the template is rendered here (nothing is sent), so a placeholder is
+// enough; CI has no .env and must not need the real key.
+process.env.RESEND_API_KEY ||= 're_test_placeholder';
+
 function render() {
   const service = new FlexibleEmailService();
   return (service as any).generateClientMonthlyReportTemplate(

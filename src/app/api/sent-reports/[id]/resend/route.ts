@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import FlexibleEmailService from '../../../../../lib/flexible-email';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -85,18 +86,24 @@ export async function POST(
       return NextResponse.json({ error: 'Client email not found' }, { status: 404 });
     }
 
-    // Generate a signed URL for the PDF (valid for 24 hours for email)
-    const { data: signedUrl, error: signedUrlError } = await supabase.storage
+    // Download the stored PDF so it can be attached as a real file.
+    // (Before: the signed URL string was passed as attachment content and the
+    // request went to /api/send-report without clientId, which always 400'd.)
+    const storagePath = String(sentReport.pdf_url || '').replace('/storage/v1/object/public/reports/', '');
+    const { data: pdfBlob, error: downloadError } = await supabase.storage
       .from('reports')
-      .createSignedUrl(sentReport.pdf_url.replace('/storage/v1/object/public/reports/', ''), 86400);
+      .download(storagePath);
 
-    if (signedUrlError) {
-      console.error('Error generating signed URL:', signedUrlError);
-      return NextResponse.json({ error: 'Failed to generate PDF URL for email' }, { status: 500 });
+    if (downloadError || !pdfBlob) {
+      console.error('Error downloading stored PDF:', downloadError);
+      return NextResponse.json({ error: 'Failed to load the stored PDF' }, { status: 500 });
     }
 
-    // Send the email using the existing email functionality
-    const emailData = {
+    const pdfBuffer = Buffer.from(await pdfBlob.arrayBuffer());
+
+    // sendEmail() applies review / monitoring mode redirection itself.
+    const emailService = FlexibleEmailService.getInstance();
+    const sendResult = await emailService.sendEmail({
       to: sentReport.clients.email,
       subject: `Raport - ${sentReport.report_period} (ponownie wysłany)`,
       html: `
@@ -111,29 +118,15 @@ export async function POST(
       attachments: [
         {
           filename: `${sentReport.clients.name}_${sentReport.report_period}.pdf`,
-          content: signedUrl.signedUrl,
+          content: pdfBuffer,
           contentType: 'application/pdf'
         }
       ]
-    };
-
-    // Call the email API
-    const emailResponse = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/send-report`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        reportId: sentReport.report_id,
-        emailData
-      })
     });
 
-    if (!emailResponse.ok) {
-      const errorData = await emailResponse.json();
-      console.error('Error sending email:', errorData);
-      return NextResponse.json({ error: 'Failed to send email' }, { status: 500 });
+    if (!sendResult.success) {
+      console.error('Error sending email:', sendResult.error);
+      return NextResponse.json({ error: 'Failed to send email', details: sendResult.error }, { status: 500 });
     }
 
     // Update the sent report status to indicate it was resent

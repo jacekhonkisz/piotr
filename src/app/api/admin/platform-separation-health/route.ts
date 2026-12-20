@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticateRequest, createErrorResponse } from '../../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, requireAdmin } from '../../../../lib/auth-middleware';
 import { createClient } from '@supabase/supabase-js';
 import logger from '../../../../lib/logger';
 
@@ -58,15 +58,17 @@ async function checkMetaPlatformHealth() {
     let lastSuccessfulFetch = '';
     const issues: string[] = [];
 
-    // Check recent successful fetches
+    // Check recent successful fetches (Meta summaries live in campaign_summaries)
     const { data: recentFetches } = await supabase
-      .from('meta_campaigns')
-      .select('updated_at')
-      .order('updated_at', { ascending: false })
+      .from('campaign_summaries')
+      .select('last_updated')
+      .eq('platform', 'meta')
+      .not('last_updated', 'is', null)
+      .order('last_updated', { ascending: false })
       .limit(1);
 
-    if (recentFetches && recentFetches.length > 0) {
-      lastSuccessfulFetch = recentFetches[0]?.updated_at;
+    if (recentFetches && recentFetches.length > 0 && recentFetches[0]?.last_updated) {
+      lastSuccessfulFetch = recentFetches[0].last_updated;
       const lastFetchTime = new Date(lastSuccessfulFetch).getTime();
       const hoursSinceLastFetch = (Date.now() - lastFetchTime) / (1000 * 60 * 60);
       
@@ -225,30 +227,11 @@ async function checkDataSeparation() {
   try {
     const issues: string[] = [];
     let dataIsolated = true;
-    let crossContamination = false;
+    const crossContamination = false;
 
-    // Check for data mixing in campaigns tables
-    const { data: metaCampaigns } = await supabase
-      .from('meta_campaigns')
-      .select('campaign_id, campaign_name')
-      .limit(5);
-
-    const { data: googleCampaigns } = await supabase
-      .from('google_ads_campaigns')
-      .select('campaign_id, campaign_name')
-      .limit(5);
-
-    // Check for potential cross-contamination (simplified check)
-    if (metaCampaigns && googleCampaigns) {
-      const metaIds = metaCampaigns.map(c => c.campaign_id);
-      const googleIds = googleCampaigns.map(c => c.campaign_id);
-      
-      const overlap = metaIds.filter(id => googleIds.includes(id));
-      if (overlap.length > 0) {
-        crossContamination = true;
-        issues.push(`Found ${overlap.length} overlapping campaign IDs between platforms`);
-      }
-    }
+    // Note: the former campaign-ID overlap check queried a `meta_campaigns`
+    // table that does not exist; Meta campaign data is stored as JSON inside
+    // campaign_summaries, so that sub-check was removed.
 
     // Check client configuration
     const { data: clients } = await supabase
@@ -294,6 +277,9 @@ export async function GET(request: NextRequest) {
     const authResult = await authenticateRequest(request);
     if (!authResult.success || !authResult.user) {
       return createErrorResponse(authResult.error || 'Authentication failed', 401);
+    }
+    if (!requireAdmin(authResult.user)) {
+      return createErrorResponse('Admin access required', 403);
     }
 
     logger.info('Platform separation health check initiated by:', authResult.user.email);

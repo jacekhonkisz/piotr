@@ -97,9 +97,11 @@ export class DataLifecycleManager {
       } else {
         logger.info(`📦 Found ${metaCacheData.length} Meta monthly cache entries to archive`);
         
+        const archivedClientIds: string[] = [];
         for (const cacheEntry of metaCacheData) {
           try {
             await this.archiveMonthlyData(cacheEntry, 'meta');
+            archivedClientIds.push(cacheEntry.client_id);
             totalArchived++;
           } catch (error) {
             logger.error(`❌ Failed to archive Meta monthly data for client ${cacheEntry.client_id}:`, error);
@@ -108,8 +110,10 @@ export class DataLifecycleManager {
         }
         
         // Clean up archived Meta cache
-        if (metaCacheData.length > 0) {
-          await this.cleanupArchivedMonthlyCache(prevMonthPeriodId);
+        // Only delete cache rows whose archive succeeded (or was deliberately skipped
+        // because complete data already exists); failed clients keep their cache.
+        if (archivedClientIds.length > 0) {
+          await this.cleanupArchivedMonthlyCache(prevMonthPeriodId, archivedClientIds);
         }
       }
       
@@ -129,9 +133,11 @@ export class DataLifecycleManager {
       } else {
         logger.info(`📦 Found ${googleCacheData.length} Google Ads monthly cache entries to archive`);
         
+        const archivedClientIds: string[] = [];
         for (const cacheEntry of googleCacheData) {
           try {
             await this.archiveGoogleAdsMonthlyData(cacheEntry);
+            archivedClientIds.push(cacheEntry.client_id);
             totalArchived++;
           } catch (error) {
             logger.error(`❌ Failed to archive Google Ads monthly data for client ${cacheEntry.client_id}:`, error);
@@ -140,8 +146,10 @@ export class DataLifecycleManager {
         }
         
         // Clean up archived Google Ads cache
-        if (googleCacheData.length > 0) {
-          await this.cleanupArchivedGoogleAdsMonthlyCache(prevMonthPeriodId);
+        // Only delete cache rows whose archive succeeded (or was deliberately skipped
+        // because complete data already exists); failed clients keep their cache.
+        if (archivedClientIds.length > 0) {
+          await this.cleanupArchivedGoogleAdsMonthlyCache(prevMonthPeriodId, archivedClientIds);
         }
       }
       
@@ -207,9 +215,11 @@ export class DataLifecycleManager {
       } else {
         logger.info(`📦 Found ${metaCacheData.length} Meta weekly cache entries to archive`);
         
+        const archivedClientIds: string[] = [];
         for (const cacheEntry of metaCacheData) {
           try {
             await this.archiveWeeklyData(cacheEntry, 'meta');
+            archivedClientIds.push(cacheEntry.client_id);
             totalArchived++;
           } catch (error) {
             logger.error(`❌ Failed to archive Meta weekly data for client ${cacheEntry.client_id}:`, error);
@@ -218,8 +228,10 @@ export class DataLifecycleManager {
         }
         
         // Clean up archived Meta cache
-        if (metaCacheData.length > 0) {
-          await this.cleanupArchivedWeeklyCache(prevWeekPeriodId);
+        // Only delete cache rows whose archive succeeded (or was deliberately skipped
+        // because complete data already exists); failed clients keep their cache.
+        if (archivedClientIds.length > 0) {
+          await this.cleanupArchivedWeeklyCache(prevWeekPeriodId, archivedClientIds);
         }
       }
       
@@ -239,9 +251,11 @@ export class DataLifecycleManager {
       } else {
         logger.info(`📦 Found ${googleCacheData.length} Google Ads weekly cache entries to archive`);
         
+        const archivedClientIds: string[] = [];
         for (const cacheEntry of googleCacheData) {
           try {
             await this.archiveGoogleAdsWeeklyData(cacheEntry);
+            archivedClientIds.push(cacheEntry.client_id);
             totalArchived++;
           } catch (error) {
             logger.error(`❌ Failed to archive Google Ads weekly data for client ${cacheEntry.client_id}:`, error);
@@ -250,8 +264,10 @@ export class DataLifecycleManager {
         }
         
         // Clean up archived Google Ads cache
-        if (googleCacheData.length > 0) {
-          await this.cleanupArchivedGoogleAdsWeeklyCache(prevWeekPeriodId);
+        // Only delete cache rows whose archive succeeded (or was deliberately skipped
+        // because complete data already exists); failed clients keep their cache.
+        if (archivedClientIds.length > 0) {
+          await this.cleanupArchivedGoogleAdsWeeklyCache(prevWeekPeriodId, archivedClientIds);
         }
       }
       
@@ -380,6 +396,43 @@ export class DataLifecycleManager {
       reservations > 0 && totalSpend > 0 ? totalSpend / reservations : 0;
 
     if (platform === 'meta') {
+      // Same rule as the Google path: never let a cache snapshot overwrite an
+      // authoritative full-month row written from the Meta API (end-of-month-
+      // collection / background collector 'meta_api', recollection
+      // 'attribution_recollection'), nor any row collected after the month ended
+      // when this snapshot was taken before.
+      const { data: existingRows, error: existingError } = await supabase
+        .from('campaign_summaries')
+        .select('data_source, last_updated')
+        .eq('client_id', cacheEntry.client_id)
+        .eq('platform', 'meta')
+        .eq('summary_type', 'monthly')
+        .eq('summary_date', summaryDate)
+        .limit(1);
+      if (existingError) {
+        // Unknown state: don't risk overwriting; leave the cache for the next run.
+        throw new Error(`Failed to check existing monthly summary: ${existingError.message}`);
+      }
+      const existing = existingRows?.[0] as { data_source?: string | null; last_updated?: string | null } | undefined;
+      if (existing) {
+        const periodEnd = summaryPeriodEnd('monthly', summaryDate);
+        const existingSource = String(existing.data_source || '');
+        const existingComplete = !existing.last_updated || !wasCollectedBeforePeriodEnded(existing.last_updated, periodEnd);
+        const authoritative = existingSource.startsWith('meta_api') || existingSource === 'attribution_recollection';
+        if (authoritative && existingComplete) {
+          logger.info(`⏭️ Skipping Meta cache archival for client ${cacheEntry.client_id}, period ${cacheEntry.period_id}: authoritative '${existingSource}' row already exists`);
+          return;
+        }
+        if (
+          existing.last_updated &&
+          existingComplete &&
+          wasCollectedBeforePeriodEnded(cacheSnapshotTime(cacheEntry), periodEnd)
+        ) {
+          logger.info(`⏭️ Skipping Meta cache archival for client ${cacheEntry.client_id}, period ${cacheEntry.period_id}: stored row is complete, cache snapshot is partial`);
+          return;
+        }
+      }
+
       const {
         validateMetaCampaignSummaryWrite,
         logBlockedMetaSummaryWrite,
@@ -546,11 +599,13 @@ export class DataLifecycleManager {
   /**
    * Clean up archived monthly cache entries
    */
-  private async cleanupArchivedMonthlyCache(periodId: string): Promise<void> {
+  private async cleanupArchivedMonthlyCache(periodId: string, clientIds: string[]): Promise<void> {
+    if (clientIds.length === 0) return;
     const { error } = await supabase
       .from('current_month_cache')
       .delete()
-      .eq('period_id', periodId);
+      .eq('period_id', periodId)
+      .in('client_id', clientIds);
 
     if (error) {
       logger.error(`⚠️ Failed to cleanup monthly cache for ${periodId}:`, error.message);
@@ -562,11 +617,13 @@ export class DataLifecycleManager {
   /**
    * Clean up archived weekly cache entries
    */
-  private async cleanupArchivedWeeklyCache(periodId: string): Promise<void> {
+  private async cleanupArchivedWeeklyCache(periodId: string, clientIds: string[]): Promise<void> {
+    if (clientIds.length === 0) return;
     const { error } = await supabase
       .from('current_week_cache')
       .delete()
-      .eq('period_id', periodId);
+      .eq('period_id', periodId)
+      .in('client_id', clientIds);
 
     if (error) {
       logger.error(`⚠️ Failed to cleanup weekly cache for ${periodId}:`, error.message);
@@ -1018,11 +1075,13 @@ export class DataLifecycleManager {
    * Clean up archived Google Ads monthly cache entries
    * NEW METHOD - for Google Ads cache cleanup
    */
-  private async cleanupArchivedGoogleAdsMonthlyCache(periodId: string): Promise<void> {
+  private async cleanupArchivedGoogleAdsMonthlyCache(periodId: string, clientIds: string[]): Promise<void> {
+    if (clientIds.length === 0) return;
     const { error } = await supabase
       .from('google_ads_current_month_cache')
       .delete()
-      .eq('period_id', periodId);
+      .eq('period_id', periodId)
+      .in('client_id', clientIds);
 
     if (error) {
       logger.error(`⚠️ Failed to cleanup Google Ads monthly cache for ${periodId}:`, error.message);
@@ -1035,11 +1094,13 @@ export class DataLifecycleManager {
    * Clean up archived Google Ads weekly cache entries
    * NEW METHOD - for Google Ads cache cleanup
    */
-  private async cleanupArchivedGoogleAdsWeeklyCache(periodId: string): Promise<void> {
+  private async cleanupArchivedGoogleAdsWeeklyCache(periodId: string, clientIds: string[]): Promise<void> {
+    if (clientIds.length === 0) return;
     const { error } = await supabase
       .from('google_ads_current_week_cache')
       .delete()
-      .eq('period_id', periodId);
+      .eq('period_id', periodId)
+      .in('client_id', clientIds);
 
     if (error) {
       logger.error(`⚠️ Failed to cleanup Google Ads weekly cache for ${periodId}:`, error.message);

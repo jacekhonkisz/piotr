@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { MetaAPIService } from '../../../../lib/meta-api-optimized';
-import { bearerHeader } from '../../../../lib/shared-secret';
 import { buildScheduleUpdate } from '../../../../lib/report-schedule';
 
 const supabase = createClient(
@@ -54,7 +53,7 @@ export async function POST(request: NextRequest) {
         break;
       
       case 'send_reports':
-        await handleBulkSendReports(clientIds, results);
+        await handleBulkSendReports(clientIds, results, request);
         break;
       
       case 'regenerate_credentials':
@@ -139,7 +138,7 @@ async function handleBulkDelete(clientIds: string[], results: any) {
   }
 }
 
-async function handleBulkSendReports(clientIds: string[], results: any) {
+async function handleBulkSendReports(clientIds: string[], results: any, request: NextRequest) {
   for (const clientId of clientIds) {
     try {
       const { data: client } = await supabase
@@ -154,11 +153,14 @@ async function handleBulkSendReports(clientIds: string[], results: any) {
       }
 
       // Send report email
-      const response = await fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/send-report`, {
+      // /api/send-report verifies a real admin JWT, so forward the caller's own
+      // token (the service-role key was rejected with 401). NEXT_PUBLIC_BASE_URL
+      // was never set; call this same deployment instead.
+      const response = await fetch(`${request.nextUrl.origin}/api/send-report`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': bearerHeader('SUPABASE_SERVICE_ROLE_KEY') || '',
+          'Authorization': request.headers.get('authorization') || '',
         },
         body: JSON.stringify({
           clientId: clientId,

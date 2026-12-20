@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticateRequest, createErrorResponse } from '../../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, requireAdmin } from '../../../../lib/auth-middleware';
 import { createClient } from '@supabase/supabase-js';
 import logger from '../../../../lib/logger';
 
@@ -145,6 +145,9 @@ export async function GET(request: NextRequest) {
     if (!authResult.success || !authResult.user) {
       return createErrorResponse(authResult.error || 'Authentication failed', 401);
     }
+    if (!requireAdmin(authResult.user)) {
+      return createErrorResponse('Admin access required', 403);
+    }
 
     // Get Google Ads settings from system_settings table
     const { data: settingsData, error: settingsError } = await supabase
@@ -222,6 +225,9 @@ export async function POST(request: NextRequest) {
     if (!authResult.success || !authResult.user) {
       return createErrorResponse(authResult.error || 'Authentication failed', 401);
     }
+    if (!requireAdmin(authResult.user)) {
+      return createErrorResponse('Admin access required', 403);
+    }
 
     const body = await request.json();
 
@@ -280,9 +286,9 @@ export async function POST(request: NextRequest) {
       // Simple token update
       const refreshToken = body.google_ads_manager_refresh_token;
 
-      // Allow both refresh tokens (1//) and developer tokens (for testing)
-      if (!refreshToken.startsWith('1//') && refreshToken !== 'WCX04VxQqB0fsV0YDX0w1g') {
-        return createErrorResponse('Refresh token should start with "1//" or be developer token for testing', 400);
+      // OAuth refresh tokens issued by Google start with "1//"
+      if (typeof refreshToken !== 'string' || !refreshToken.trim().startsWith('1//')) {
+        return createErrorResponse('Refresh token should start with "1//"', 400);
       }
 
       // Update only the refresh token

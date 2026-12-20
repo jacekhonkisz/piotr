@@ -23,6 +23,20 @@ import logger from './logger';
 import { googleEmailContactsFromRow, googlePhoneContactsFromRow } from './google-ads-contact-metrics';
 import { bearerHeader } from './shared-secret';
 
+/** First day (YYYY-MM-DD) of every month touched by [start, end]. */
+function monthStartsInRange(start: string, end: string): string[] {
+  const s = new Date(`${start.slice(0, 10)}T00:00:00Z`);
+  const e = new Date(`${end.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(s.getTime()) || !Number.isFinite(e.getTime()) || e < s) return [];
+  const out: string[] = [];
+  const cursor = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), 1));
+  while (cursor <= e && out.length < 240) {
+    out.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  return out;
+}
+
 /**
  * Stored summaries are read with the service role on the server (cron jobs,
  * report/PDF/email routes carry no end-user session, so the anon client is
@@ -638,6 +652,24 @@ export class GoogleAdsStandardizedDataFetcher {
     if (error || !summaries || summaries.length === 0) {
       console.log('⚠️ No Google Ads database summaries available from any table');
       return { success: false };
+    }
+
+    // A multi-month range must have a stored row for EVERY month; summing only the
+    // months that exist would present a partial total as the whole range.
+    if (!isWeeklyRequest) {
+      const expectedMonths = monthStartsInRange(dateRange.start, dateRange.end);
+      const presentMonths = new Set(
+        summaries.map((row: any) => String(row?.summary_date ?? '').slice(0, 10))
+      );
+      const missingMonths = expectedMonths.filter((m) => !presentMonths.has(m));
+      if (missingMonths.length > 0) {
+        console.warn('⚠️ Google campaign_summaries missing month(s) in range — not using a partial sum', {
+          clientId,
+          dateRange,
+          missingMonths
+        });
+        return { success: false };
+      }
     }
     
     console.log(`✅ Found ${summaries.length} Google Ads database summaries, aggregating...`);
