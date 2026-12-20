@@ -564,7 +564,27 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
   };
 }
   
-  export async function POST(request: NextRequest) {
+/**
+ * Meta data could not be loaded (API or database failure). Returned instead of a structure
+ * of zeros so every consumer shows "no data" rather than a real-looking 0. 503 makes
+ * callers that only check response.ok treat it as a failure as well.
+ */
+function metaDataUnavailable(source: string, startTime: number, cause: unknown) {
+  const details = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : 'Unknown error';
+  return NextResponse.json(
+    {
+      success: false,
+      noData: true,
+      error: 'Meta data unavailable',
+      details,
+      data: null,
+      debug: { source, reason: details, responseTime: Date.now() - startTime }
+    },
+    { status: 503 }
+  );
+}
+
+export async function POST(request: NextRequest) {
   const startTime = Date.now();
   
   // 🔧 CACHE-FIRST ENFORCEMENT: Strict policy to prevent cache bypassing
@@ -1388,87 +1408,13 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
               });
               
             } catch (enhancedError) {
-              logger.error('❌ Enhanced smart cache failed, falling back to empty structure:', enhancedError);
-              
-              // Fallback to empty structure if enhanced logic fails
-              const responseTime = Date.now() - startTime;
-              return NextResponse.json({
-                success: true,
-                data: {
-                  campaigns: [],
-                  stats: {
-                    totalSpend: 0,
-                    totalImpressions: 0,
-                    totalClicks: 0,
-                    totalConversions: 0,
-                    averageCtr: 0,
-                    averageCpc: 0
-                  },
-                  conversionMetrics: {
-                    click_to_call: 0,
-                    ad_calls: 0,
-                    email_contacts: 0,
-                    booking_step_1: 0,
-                    reservations: 0,
-                    reservation_value: 0,
-                    roas: 0,
-                    cost_per_reservation: 0,
-                    booking_step_2: 0
-                  },
-                  fromCache: false,
-                  noData: true,
-                  enhancedLogicFailed: true
-                },
-                debug: {
-                  source: 'database-no-cache-fallback',
-                  responseTime,
-                  authenticatedUser: user.email,
-                  currency: 'PLN',
-                  cacheInfo: 'Enhanced logic failed - fallback to empty structure'
-                }
-              });
+              logger.error('❌ Enhanced smart cache failed, no cached data to fall back to:', enhancedError);
+              return metaDataUnavailable('no-cache-and-api-failure', startTime, enhancedError);
             }
           }
         } catch (cacheError) {
-          // 🔧 FIX: Return empty data instead of bypassing to Meta API on error
-          logger.error('Error occurred', cacheError);
-          
-          const responseTime = Date.now() - startTime;
-          return NextResponse.json({
-            success: true,
-            data: {
-              campaigns: [],
-              stats: {
-                totalSpend: 0,
-                totalImpressions: 0,
-                totalClicks: 0,
-                totalConversions: 0,
-                averageCtr: 0,
-                averageCpc: 0
-              },
-              conversionMetrics: {
-                click_to_call: 0,
-                ad_calls: 0,
-                email_contacts: 0,
-                booking_step_1: 0,
-                reservations: 0,
-                reservation_value: 0,
-                roas: 0,
-                cost_per_reservation: 0,
-                booking_step_2: 0
-              },
-              fromCache: false,
-              error: true
-            },
-            debug: {
-              source: 'database-error',
-              responseTime,
-              authenticatedUser: 'auth-disabled',
-              currency: 'PLN',
-              cacheInfo: 'Database error - database-first policy',
-              error: cacheError instanceof Error ? cacheError.message : 'Unknown error'
-            }
-          });
+          logger.error('❌ Current-month cache lookup failed:', cacheError);
+          return metaDataUnavailable('database-error', startTime, cacheError);
         }
       } else {
         logger.debug('Debug info', {
@@ -1653,6 +1599,12 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       console.error('❌ Failed to fetch campaign insights:', error);
       metaApiError = error instanceof Error ? error.message : 'Unknown error';
       campaignInsights = [];
+    }
+
+    // The insights request failed: the totals below would be zeros standing in for missing
+    // data (and, for the current month, would be cached as fresh). Report it as unavailable.
+    if (metaApiError) {
+      return metaDataUnavailable('meta-api-error', startTime, metaApiError);
     }
 
     // If no campaign-level insights, try to get basic campaign data
