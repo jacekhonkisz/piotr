@@ -14,6 +14,7 @@ import {
 import { useAuth } from '../../../../../components/AuthProvider';
 import { supabase } from '../../../../../lib/supabase';
 import type { Database } from '../../../../../lib/database.types';
+import { CLIENT_PUBLIC_COLUMNS } from '../../../../../lib/ads-provider-utils';
 import LoadingSpinner from '../../../../../components/LoadingSpinner';
 
 type Client = Database['public']['Tables']['clients']['Row'];
@@ -68,7 +69,7 @@ export default function ClientReportsPage() {
       // Fetch client details
       const { data: clientData, error: clientError } = await supabase
         .from('clients')
-        .select('*')
+        .select(CLIENT_PUBLIC_COLUMNS)
         .eq('id', clientId)
         .eq('admin_id', user.id)
         .single();
@@ -78,7 +79,7 @@ export default function ClientReportsPage() {
         throw clientError;
       }
       
-      setClient(clientData);
+      setClient(clientData as unknown as Client);
 
       // Fetch client reports
       const { data: reportsData, error: reportsError } = await supabase

@@ -414,7 +414,7 @@ export default function AdminCalendarPage() {
       // Get client configurations to generate potential future schedules
       const { data: clientsData, error: clientsError } = await supabase
         .from('clients')
-        .select('*')
+        .select('id, name, email, reporting_frequency, send_day, weekly_report_enabled, weekly_send_day, monthly_report_enabled, monthly_send_day, api_status')
         .eq('api_status', 'valid')
         .neq('reporting_frequency', 'on_demand')
         .order('name');
@@ -488,7 +488,7 @@ export default function AdminCalendarPage() {
     try {
       const { data, error } = await supabase
         .from('clients')
-        .select('*')
+        .select('id, name, email, reporting_frequency, send_day, weekly_report_enabled, weekly_send_day, monthly_report_enabled, monthly_send_day, api_status')
         .eq('api_status', 'valid')
         .order('name');
 

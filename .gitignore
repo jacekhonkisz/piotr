@@ -137,3 +137,19 @@ temp/
 *.sln
 *.sw? check-all-client-tokens.js
 check-manager-token.js
+
+# Secret files removed from tracking during QA audit 2026-12-20
+🔐_NEW_CRON_SECRET.txt
+*SECRET*.txt
+
+# Local artefacts that must not be committed (QA audit 2026-12-20)
+*.log
+/logs/
+/*.csv
+/*.xlsx
+src/**/*.xlsx
+/audit-*.json
+/audit-*.md
+/validation-results-*.json
+/client-data-comparison-*.csv
+/qa-reports/*/

@@ -148,6 +148,13 @@ export async function PUT(
     if (requestData.company !== undefined) updates.company = requestData.company;
     if (requestData.ad_account_id !== undefined) updates.ad_account_id = requestData.ad_account_id;
     if (requestData.notes !== undefined) updates.notes = requestData.notes;
+    if (requestData.facebook_page_id !== undefined) {
+      const pageId = typeof requestData.facebook_page_id === 'string' ? requestData.facebook_page_id.trim() : '';
+      if (pageId && !/^\d+$/.test(pageId)) {
+        return NextResponse.json({ error: 'facebook_page_id must be numeric' }, { status: 400 });
+      }
+      updates.facebook_page_id = pageId || null;
+    }
     if (requestData.contact_emails !== undefined) updates.contact_emails = requestData.contact_emails;
 
     // Weekly and monthly schedules are independent; legacy single-frequency

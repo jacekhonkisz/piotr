@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import logger from '../../../lib/logger';
+import { authorizeClientAccess } from '../../../lib/auth-middleware';
 import { getPdfBrandLogoDataUrl } from '@/lib/pdf-brand-logo';
 import { getClientReportPlatformFlags } from '@/lib/ads-provider-utils';
 
@@ -23,6 +24,10 @@ async function fetchReportData(clientId: string, dateRange: { start: string; end
   }
 
   const reportFlags = await getClientReportPlatformFlags(supabase, clientId);
+
+  // Forward the caller's (already verified) Authorization header to internal API calls
+  const callerAuth = request.headers.get('authorization');
+  const forwardedAuth: Record<string, string> = callerAuth ? { Authorization: callerAuth } : {};
   
   const reportData: any = {
     clientId,
@@ -49,7 +54,8 @@ async function fetchReportData(clientId: string, dateRange: { start: string; end
       const response = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/fetch-live-data`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...forwardedAuth
         },
         body: JSON.stringify({
           clientId: clientId,
@@ -102,7 +108,8 @@ async function fetchReportData(clientId: string, dateRange: { start: string; end
         const cacheResponse = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/google-ads-smart-cache`, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            ...forwardedAuth
           },
           body: JSON.stringify({
             clientId: clientId,
@@ -147,6 +154,11 @@ export async function POST(request: NextRequest) {
 
     if (!clientId || !dateRange) {
       return NextResponse.json({ error: 'Missing clientId or dateRange' }, { status: 400 });
+    }
+
+    const access = await authorizeClientAccess(request, clientId);
+    if (!access.ok) {
+      return access.response;
     }
 
     // Fetch report data using the same logic as PDF generation

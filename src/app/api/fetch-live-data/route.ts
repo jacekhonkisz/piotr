@@ -165,6 +165,11 @@ function isCurrentWeek(startDate: string, endDate: string): boolean {
 }
 
 // Helper function to load data from database with date-based separation
+/** daily_kpi_data.data_source value for a platform (the table has no platform column). */
+function dailyKpiDataSource(platform: string): string {
+  return platform === 'google' ? 'google_ads_api' : 'meta_api';
+}
+
 async function loadFromDatabase(clientId: string, startDate: string, endDate: string, platform: string = 'meta') {
   console.log(`📊 Loading data from database for ${clientId} (${startDate} to ${endDate}) - Platform: ${platform}`);
   
@@ -329,11 +334,15 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
         .from('daily_kpi_data')
         .select('*')
         .eq('client_id', clientId)
+        .eq('data_source', dailyKpiDataSource(platform))
         .gte('date', startDate)
         .lte('date', adjustedEndDate) // Use capped date for current month
         .order('date', { ascending: true });
+      if (dailyError) {
+        console.error('❌ daily_kpi_data query failed:', dailyError.message);
+      }
         
-      const platformDailyRecords = (dailyRecords || []).filter((r: any) => (r.platform || 'meta') === platform);
+      const platformDailyRecords = dailyRecords || [];
       if (platformDailyRecords.length > 0 && coversEveryDay(platformDailyRecords, startDate, adjustedEndDate)) {
       const dailyRecords = platformDailyRecords;
       console.log(`✅ Found ${dailyRecords.length} daily records, aggregating for monthly total`);
@@ -422,13 +431,14 @@ async function loadFromDatabase(clientId: string, startDate: string, endDate: st
       .from('daily_kpi_data')
       .select('*')
       .eq('client_id', clientId)
+      .eq('data_source', dailyKpiDataSource(platform))
       .gte('date', startDate)
       .lte('date', adjustedEndDate);
     
     // Daily rows are only a valid source when they cover every day of the
     // period for this platform. Lambert XI.2026 had daily rows for 23–30.11
     // only, and the panel showed 21 reservations instead of the month's 60.
-    const platformDaily = (dailyKpiData || []).filter((r: any) => (r.platform || 'meta') === platform);
+    const platformDaily = dailyKpiData || [];
     if (!kpiError && platformDaily.length > 0 && coversEveryDay(platformDaily, startDate, adjustedEndDate)) {
       const dailyKpiData = platformDaily;
       console.log(`✅ Found ${dailyKpiData.length} daily KPI records covering the period, using as PRIORITY 1`);
@@ -924,13 +934,20 @@ export async function POST(request: NextRequest) {
           
           logger.info(`🔄 Fetching fresh historical data from Meta API for ${startDate} to ${endDate}`);
           
-          // Fetch fresh campaign data from Meta API
-          const freshCampaigns = await metaService.getCampaignInsights(
-            adAccountId,
-            startDate,
-            endDate,
-            0 // No time increment
-          );
+          // Fetch fresh campaign data from Meta API. getCampaignInsights throws on
+          // API failure: report "unavailable" instead of a 500 or zero totals.
+          let freshCampaigns: any[];
+          try {
+            freshCampaigns = await metaService.getCampaignInsights(
+              adAccountId,
+              startDate,
+              endDate,
+              0 // No time increment
+            );
+          } catch (historicalApiError) {
+            logger.error('❌ Fresh historical Meta fetch failed:', historicalApiError);
+            return metaDataUnavailable('meta-api-error-historical', startTime, historicalApiError);
+          }
           
           logger.info(`✅ Fetched ${freshCampaigns.length} fresh campaigns with real booking steps`);
           
@@ -1794,17 +1811,23 @@ export async function POST(request: NextRequest) {
           periodId: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
         };
 
-        // Store in cache table
-        await supabase
+        // Store in cache table (same conflict key as smart-cache-helper)
+        const { error: cacheWriteError } = await supabase
           .from('current_month_cache')
           .upsert({
             client_id: clientId,
             cache_data: responseData,
             last_updated: new Date().toISOString(),
             period_id: currentMonth.periodId
+          }, {
+            onConflict: 'client_id,period_id'
           });
 
-        logger.info('✅ Current month data cached successfully');
+        if (cacheWriteError) {
+          logger.error('❌ Failed to write current_month_cache:', cacheWriteError);
+        } else {
+          logger.info('✅ Current month data cached successfully');
+        }
       } catch (cacheError) {
         logger.warn('Warning', cacheError);
         // Don't fail the request if caching fails

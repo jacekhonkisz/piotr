@@ -92,6 +92,85 @@ export interface StandardizedDataResult {
   };
 }
 
+/** First day (YYYY-MM-DD) of every month touched by [start, end]. */
+function monthStartsInRange(start: string, end: string): string[] {
+  const s = new Date(`${start.slice(0, 10)}T00:00:00Z`);
+  const e = new Date(`${end.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(s.getTime()) || !Number.isFinite(e.getTime()) || e < s) return [];
+  const out: string[] = [];
+  const cursor = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), 1));
+  while (cursor <= e && out.length < 240) {
+    out.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  return out;
+}
+
+/**
+ * Combine several monthly campaign_summaries rows into one row covering the
+ * whole range: additive metrics summed, ratios recomputed from the sums,
+ * campaigns merged by id. Reach is not additive, so the max monthly reach is
+ * kept as a lower bound and frequency is dropped.
+ */
+function aggregateMonthlySummaries(rows: any[], summaryDate: string): any {
+  const n = (v: any) => {
+    const x = typeof v === 'string' ? parseFloat(v) : Number(v);
+    return Number.isFinite(x) ? x : 0;
+  };
+  const sum = (field: string) => rows.reduce((acc, r) => acc + n(r?.[field]), 0);
+
+  const totalSpend = sum('total_spend');
+  const totalImpressions = sum('total_impressions');
+  const totalClicks = sum('total_clicks');
+  const reservations = sum('reservations');
+  const reservationValue = sum('reservation_value');
+
+  return {
+    ...rows[0],
+    summary_date: summaryDate,
+    total_spend: totalSpend,
+    total_impressions: totalImpressions,
+    total_clicks: totalClicks,
+    total_conversions: sum('total_conversions'),
+    average_ctr: totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 0,
+    average_cpc: totalClicks > 0 ? totalSpend / totalClicks : 0,
+    click_to_call: sum('click_to_call'),
+    ad_calls: sum('ad_calls'),
+    email_contacts: sum('email_contacts'),
+    booking_step_1: sum('booking_step_1'),
+    booking_step_2: sum('booking_step_2'),
+    booking_step_3: sum('booking_step_3'),
+    reservations,
+    reservation_value: reservationValue,
+    total_conversion_value: sum('total_conversion_value'),
+    roas: totalSpend > 0 ? reservationValue / totalSpend : 0,
+    cost_per_reservation: reservations > 0 ? totalSpend / reservations : 0,
+    inline_link_clicks: sum('inline_link_clicks'),
+    lead: sum('lead'),
+    purchase: sum('purchase'),
+    purchase_value: sum('purchase_value'),
+    // Not additive across months: max = lower bound of the range's unique reach.
+    reach: rows.reduce((acc, r) => Math.max(acc, n(r?.reach)), 0),
+    frequency: 0,
+    campaign_data: mergeCampaignsById(
+      rows.flatMap((r) => (Array.isArray(r?.campaign_data) ? r.campaign_data : []))
+    ),
+    meta_tables: null,
+  };
+}
+
+/** Deep copy of a shared (de-duplicated) fetch result. */
+function cloneFetchResult<T>(result: T): T {
+  if (result === null || typeof result !== 'object') return result;
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(result)
+      : JSON.parse(JSON.stringify(result));
+  } catch {
+    return JSON.parse(JSON.stringify(result));
+  }
+}
+
 export class StandardizedDataFetcher {
   
   /**
@@ -108,7 +187,9 @@ export class StandardizedDataFetcher {
   }): Promise<StandardizedDataResult> {
     
     // ✅ GLOBAL DEDUPLICATION: Prevent duplicate calls across ALL contexts
-    const fetchKey = `data-${params.platform || 'meta'}-${params.clientId}-${params.dateRange.start}-${params.dateRange.end}`;
+    // forceFresh is part of the key: a forced refresh must not be served the
+    // result of a concurrent cached read (and vice versa).
+    const fetchKey = `data-${params.platform || 'meta'}-${params.clientId}-${params.dateRange.start}-${params.dateRange.end}-${params.forceFresh ? 'fresh' : 'cached'}`;
     const now = Date.now();
     
     // Clean up old entries before checking
@@ -123,9 +204,10 @@ export class StandardizedDataFetcher {
         platform: params.platform || 'meta'
       });
       
-      // Wait for the existing promise to complete
+      // Wait for the existing promise to complete; return a private copy so
+      // callers can't mutate each other's result.
       if (cached.promise) {
-        return await cached.promise;
+        return cloneFetchResult(await cached.promise);
       }
     }
     
@@ -152,7 +234,7 @@ export class StandardizedDataFetcher {
       promise: fetchPromise
     });
     
-    return await fetchPromise;
+    return cloneFetchResult(await fetchPromise);
   }
   
   /**
@@ -635,7 +717,10 @@ export class StandardizedDataFetcher {
       booking_step_3: platform === 'google' ? 0 : acc.booking_step_3 + ((record as any).booking_step_3 || 0),
       reservations: platform === 'google' ? 0 : acc.reservations + (record.reservations || 0),
       reservation_value: platform === 'google' ? 0 : acc.reservation_value + (record.reservation_value || 0),
-      reach: acc.reach + ((record as any).reach || 0)
+      // Reach is NOT additive across days (the same person is reached on several
+      // days). No period-level reach exists in daily rows, so take the max daily
+      // reach: a LOWER BOUND of the true period reach, not the sum.
+      reach: Math.max(acc.reach, Number((record as any).reach) || 0)
     }), {
       totalSpend: 0,
       totalImpressions: 0,
@@ -1086,7 +1171,9 @@ export class StandardizedDataFetcher {
         const metaService = new MetaAPIServiceOptimized(metaToken);
         
         console.log(`📡 Calling Meta API for ${client.name}: ${dateRange.start} to ${dateRange.end}`);
-        const apiResult = await metaService.getMonthlyReport(client.ad_account_id, dateRange.start, dateRange.end);
+        // Throws MetaApiError on API failure (caught below → success:false, never zeros).
+        const cleanAdAccountId = String(client.ad_account_id).replace(/^act_/, '');
+        const apiResult = await metaService.getMonthlyReport(cleanAdAccountId, dateRange.start, dateRange.end);
         
         if (apiResult && apiResult.length > 0) {
           // Parse actions arrays to extract funnel/conversion metrics from raw API data
@@ -1415,6 +1502,46 @@ export class StandardizedDataFetcher {
           console.log(`🔍 DEBUG: Available weekly summaries (nearest 5):`, debugResults);
         }
       }
+    } else if (monthStartsInRange(dateRange.start, dateRange.end).length > 1) {
+      // 📅 MULTI-MONTH RANGE: aggregate one stored row per month. Returning only
+      // the first month's row (the old behaviour) under-reported the range.
+      const monthStarts = monthStartsInRange(dateRange.start, dateRange.end);
+      const { data: monthRows, error: monthsError } = await dbClient
+        .from('campaign_summaries')
+        .select('*')
+        .eq('client_id', clientId)
+        .eq('summary_type', 'monthly')
+        .eq('platform', platform)
+        .in('summary_date', monthStarts);
+
+      if (monthsError) {
+        console.log('⚠️ Multi-month campaign_summaries query failed', monthsError.message);
+        return { success: false };
+      }
+
+      const byMonth = new Map<string, any>();
+      for (const row of monthRows || []) {
+        byMonth.set(String(row.summary_date).slice(0, 10), row);
+      }
+      const missing = monthStarts.filter((m) => !byMonth.has(m));
+      const partial = monthStarts.filter((m) => {
+        const row = byMonth.get(m);
+        return row && wasCollectedBeforePeriodEnded(row.last_updated, summaryPeriodEnd('monthly', m));
+      });
+      if (missing.length > 0 || partial.length > 0) {
+        // Never return a partial sum as the whole range: fall through to a complete source.
+        console.warn('⚠️ Multi-month range not fully covered by campaign_summaries — not using a partial sum', {
+          clientId,
+          platform,
+          missing,
+          partial,
+        });
+        return { success: false };
+      }
+
+      storedSummary = aggregateMonthlySummaries(monthStarts.map((m) => byMonth.get(m)), dateRange.start);
+      // Each month row was already checked for completeness above.
+      (storedSummary as any).last_updated = null;
     } else {
       // 📅 MONTHLY DATA: Search for monthly data in campaign_summaries
       console.log(`📅 Searching for monthly data in campaign_summaries for ${dateRange.start}`);

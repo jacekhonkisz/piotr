@@ -1,11 +1,8 @@
-import { createClient } from '@supabase/supabase-js';
 import { Database } from './database.types';
 import logger from './logger';
-
-const supabase = createClient<Database>(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+// Use the app's single browser client: a second GoTrue client would run its own
+// refresh timer and storage listeners against the same session.
+import { supabase } from './supabase';
 
 export type Profile = Database['public']['Tables']['profiles']['Row'];
 
@@ -87,6 +84,7 @@ export async function updateProfileTimestamp(userId: string): Promise<void> {
 // Enhanced caching with localStorage persistence and request deduplication
 let profileCache: { [key: string]: { profile: Profile | null; timestamp: number } } = {};
 const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes
+const PROFILE_CACHE_STORAGE_KEY = 'profile_cache';
 const PROFILE_FETCH_TIMEOUT = 5000; // increased timeout for better reliability
 const MAX_RETRIES = 2; // increased retries with exponential backoff
 
@@ -96,7 +94,7 @@ let ongoingProfileRequests = new Map<string, Promise<Profile | null>>();
 // Load cache from localStorage on module load
 if (typeof window !== 'undefined') {
   try {
-    const cached = localStorage.getItem('profile_cache');
+    const cached = localStorage.getItem(PROFILE_CACHE_STORAGE_KEY);
     if (cached) {
       profileCache = JSON.parse(cached);
       // Clean expired entries
@@ -117,7 +115,7 @@ if (typeof window !== 'undefined') {
 function saveCacheToStorage() {
   if (typeof window !== 'undefined') {
     try {
-      localStorage.setItem('profile_cache', JSON.stringify(profileCache));
+      localStorage.setItem(PROFILE_CACHE_STORAGE_KEY, JSON.stringify(profileCache));
     } catch (error) {
       logger.warn('Failed to save profile cache to localStorage:', error);
     }
@@ -277,17 +275,27 @@ export async function getCurrentProfile(): Promise<Profile | null> {
 }
 
 /**
- * Clear profile cache for a user
+ * Clear profile cache for a user (or everyone, e.g. on sign-out).
+ * Clearing everything also removes the persisted copy from localStorage, so
+ * the previous user's email/role does not outlive the session.
  */
 export function clearProfileCache(userId?: string) {
   if (userId) {
     delete profileCache[userId];
     ongoingProfileRequests.delete(userId);
-  } else {
-    profileCache = {};
-    ongoingProfileRequests.clear();
+    saveCacheToStorage();
+    return;
   }
-  saveCacheToStorage();
+
+  profileCache = {};
+  ongoingProfileRequests.clear();
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(PROFILE_CACHE_STORAGE_KEY);
+    } catch (error) {
+      logger.warn('Failed to clear profile cache from localStorage:', error);
+    }
+  }
 }
 
 /**

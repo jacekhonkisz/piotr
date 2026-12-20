@@ -152,13 +152,12 @@ export class DailyMetricsCache {
     platform: string
   ): Promise<DailyMetrics[] | null> {
     try {
-      // For Google Ads, we might need to check a different table or source
-      const tableName = platform === 'google' ? 'daily_kpi_data' : 'daily_kpi_data';
-      
+      // Both platforms share daily_kpi_data; the platform is in data_source.
       const { data, error } = await supabase
-        .from(tableName)
+        .from('daily_kpi_data')
         .select('*')
         .eq('client_id', clientId)
+        .eq('data_source', platform === 'google' ? 'google_ads_api' : 'meta_api')
         .gte('date', dateRange.start)
         .lte('date', dateRange.end)
         .order('date', { ascending: true });

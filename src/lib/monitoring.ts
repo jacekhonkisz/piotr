@@ -64,6 +64,12 @@ class ProductionMonitor {
   private metrics: Metrics;
   private alerts: Array<{ type: string; message: string; timestamp: Date; severity: 'low' | 'medium' | 'high' | 'critical' }>;
   private healthCheckInterval?: NodeJS.Timeout;
+  /** Result of the last real check per component; 'unknown' = not actually checked. */
+  private componentHealth: Record<string, { status: 'healthy' | 'unhealthy' | 'unknown'; checkedAt: Date | null; responseTime?: number; error?: string }> = {
+    database: { status: 'unknown', checkedAt: null },
+    metaApi: { status: 'unknown', checkedAt: null },
+    googleAdsApi: { status: 'unknown', checkedAt: null },
+  };
 
   constructor() {
     this.metrics = this.initializeMetrics();
@@ -328,38 +334,52 @@ class ProductionMonitor {
   }
 
   private async checkDatabaseHealth() {
-    // Implementation would check database connectivity
-    // For now, we'll simulate this
+    // Real, lightweight round trip: select one id from clients with the service client.
     const start = Date.now();
-    
     try {
-      // Simulate database ping
-      await new Promise(resolve => setTimeout(resolve, 10));
+      const { supabaseAdmin } = await import('./supabase');
+      if (!supabaseAdmin) {
+        this.componentHealth.database = { status: 'unknown', checkedAt: new Date(), error: 'service client not configured' };
+        return;
+      }
+
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error(`timeout after ${MONITORING_CONFIG.API_TIMEOUT}ms`)), MONITORING_CONFIG.API_TIMEOUT);
+      });
+      let result: { error: { message: string } | null };
+      try {
+        result = await Promise.race([
+          supabaseAdmin.from('clients').select('id').limit(1) as unknown as Promise<{ error: { message: string } | null }>,
+          timeout,
+        ]);
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
       const responseTime = Date.now() - start;
-      
+
+      if (result.error) {
+        throw new Error(result.error.message);
+      }
+
+      this.componentHealth.database = { status: 'healthy', checkedAt: new Date(), responseTime };
       if (responseTime > 1000) {
         this.createAlert('database', `Slow database response: ${responseTime}ms`, 'medium');
       }
     } catch (error) {
-      this.createAlert('database', `Database connectivity failed: ${error}`, 'critical');
+      const message = error instanceof Error ? error.message : String(error);
+      this.componentHealth.database = { status: 'unhealthy', checkedAt: new Date(), responseTime: Date.now() - start, error: message };
+      this.createAlert('database', `Database connectivity failed: ${message}`, 'critical');
     }
   }
 
   private async checkExternalAPIHealth() {
-    // Check Meta API health
-    try {
-      const start = Date.now();
-      // This would be a lightweight API call to check Meta API status
-      // For now, we'll simulate this
-      await new Promise(resolve => setTimeout(resolve, 50));
-      const responseTime = Date.now() - start;
-      
-      if (responseTime > 5000) {
-        this.createAlert('meta-api', `Slow Meta API response: ${responseTime}ms`, 'medium');
-      }
-    } catch (error) {
-      this.createAlert('meta-api', `Meta API health check failed: ${error}`, 'high');
-    }
+    // No real probe for Meta / Google Ads (it would need a client token and cost
+    // quota). Report 'unknown' instead of a fabricated 'healthy'; per-call error
+    // rates are still tracked via recordMetaAPICall.
+    const now = new Date();
+    this.componentHealth.metaApi = { status: 'unknown', checkedAt: now };
+    this.componentHealth.googleAdsApi = { status: 'unknown', checkedAt: now };
   }
 
   private checkCacheHealth() {
@@ -426,13 +446,18 @@ class ProductionMonitor {
       status = 'warning';
     }
 
+    if (status === 'healthy' && this.componentHealth.database?.status === 'unhealthy') {
+      status = 'critical';
+    }
+
     return {
       status,
       uptime: Date.now() - this.metrics.system.uptime,
+      components: this.componentHealth,
       metrics: metrics.calculated,
       recentAlerts: recentAlerts.length,
       criticalAlerts: criticalAlerts.length,
-      lastHealthCheck: new Date()
+      lastHealthCheck: this.componentHealth.database?.checkedAt ?? null
     };
   }
 

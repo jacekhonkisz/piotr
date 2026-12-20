@@ -82,6 +82,16 @@ export async function POST(request: NextRequest) {
       return createErrorResponse('Client not found', 404);
     }
 
+    // Access control: clients may only fetch their own data; admins can fetch any
+    if (!canAccessClient(user, clientData.email)) {
+      logger.warn('🚫 Access denied - user cannot access this client', {
+        userId: user.id,
+        userRole: user.role,
+        clientId
+      });
+      return createErrorResponse('Access denied - you cannot access this client', 403);
+    }
+
     const client = clientData;
     
     // Validate client has required Meta credentials

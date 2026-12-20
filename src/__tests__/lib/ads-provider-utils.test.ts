@@ -23,8 +23,12 @@ describe('report platform visibility', () => {
   });
 
   it('does not show a disconnected platform even when the flag is on', () => {
-    expect(hasMetaAds({ ...bothConnected, meta_access_token: null }, { metaEnabled: true })).toBe(false);
+    expect(hasMetaAds({ ...bothConnected, ad_account_id: null }, { metaEnabled: true })).toBe(false);
     expect(hasGoogleAds({ ...bothConnected, google_ads_enabled: false }, { googleEnabled: true })).toBe(false);
+  });
+
+  it('treats Meta as connected by ad account alone (tokens are never loaded in the browser)', () => {
+    expect(hasMetaAds({ ...bothConnected, meta_access_token: null })).toBe(true);
   });
 
   it('defaults to the remaining visible platform', () => {

@@ -2,7 +2,7 @@
  * Comprehensive tests for optimized Meta API service
  */
 
-import { MetaAPIServiceOptimized, getGlobalCacheStats, clearGlobalCache } from '../../lib/meta-api-optimized';
+import { MetaAPIServiceOptimized, MetaApiError, getGlobalCacheStats, clearGlobalCache } from '../../lib/meta-api-optimized';
 
 // Mock fetch
 global.fetch = jest.fn();
@@ -146,26 +146,35 @@ describe('Optimized Meta API Service', () => {
 
     it('should handle request timeout with AbortController', async () => {
       jest.useFakeTimers();
+      try {
+        // Long-running request that only settles when the service aborts it.
+        mockFetch.mockImplementation((_url, init) =>
+          new Promise((resolve, reject) => {
+            const timer = setTimeout(() => resolve({
+              ok: true,
+              json: () => Promise.resolve({ data: [{ id: 'late' }] })
+            } as Response), 35000); // 35 seconds - longer than the 30s timeout
+            init?.signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              const abortError = new Error('The operation was aborted');
+              abortError.name = 'AbortError';
+              reject(abortError);
+            });
+          })
+        );
 
-      // Mock long-running request
-      mockFetch.mockImplementation(() => 
-        new Promise((resolve) => 
-          setTimeout(() => resolve({
-            ok: true,
-            json: () => Promise.resolve({ data: [] })
-          } as Response), 35000) // 35 seconds - longer than timeout
-        )
-      );
+        const requestPromise = service.getCampaigns('123456789', { start: '2024-01-01', end: '2024-01-31' });
 
-      const requestPromise = service.getCampaigns('123456789', { start: '2024-01-01', end: '2024-01-31' });
+        // Fast-forward past the 30s request timeout
+        await jest.advanceTimersByTimeAsync(31000);
 
-      // Fast-forward time to trigger timeout
-      jest.advanceTimersByTime(31000); // 31 seconds
-
-      const result = await requestPromise;
-      expect(result).toEqual([]);
-
-      jest.useRealTimers();
+        const result = await requestPromise;
+        expect(result).toEqual([]);
+        // A timeout is not a throttling error, so it is not retried.
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
@@ -299,7 +308,7 @@ describe('Optimized Meta API Service', () => {
       expect(endTime - startTime).toBeLessThan(1000); // Should complete within 1 second
     });
 
-    it('should handle concurrent requests efficiently', async () => {
+    it('should handle concurrent requests and cache the result', async () => {
       const mockCampaigns = [{ id: 'campaign-1', name: 'Test Campaign' }];
 
       mockFetch.mockResolvedValue({
@@ -307,20 +316,137 @@ describe('Optimized Meta API Service', () => {
         json: () => Promise.resolve({ data: mockCampaigns })
       } as Response);
 
-      // Make concurrent requests for same data
-      const promises = Array(5).fill(0).map(() => 
-        service.getCampaigns('123456789', { start: '2024-01-01', end: '2024-01-31' })
+      // Concurrent requests for the same data: there is no in-flight de-duplication,
+      // so each may hit the API, but all must return the same data.
+      const results = await Promise.all(
+        Array(5).fill(0).map(() =>
+          service.getCampaigns('123456789', { start: '2024-01-01', end: '2024-01-31' })
+        )
       );
 
-      const results = await Promise.all(promises);
-
-      // All should return same data
       results.forEach(result => {
         expect(result).toEqual(mockCampaigns);
       });
+      const callsAfterConcurrent = mockFetch.mock.calls.length;
+      expect(callsAfterConcurrent).toBeGreaterThanOrEqual(1);
+      expect(callsAfterConcurrent).toBeLessThanOrEqual(5);
 
-      // Should only make one API call due to caching
+      // Once settled, the next request is served from cache.
+      await service.getCampaigns('123456789', { start: '2024-01-01', end: '2024-01-31' });
+      expect(mockFetch).toHaveBeenCalledTimes(callsAfterConcurrent);
+    });
+  });
+
+  describe('getCampaignInsights (core totals must never silently become empty)', () => {
+    const ACCOUNT = '123456789';
+    const jsonResponse = (status: number, body: unknown) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: () => Promise.resolve(body)
+    } as Response);
+    const metaError = (code: number, message = 'Meta error') => ({
+      error: { message, type: 'OAuthException', code, fbtrace_id: 'trace-1' }
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('returns every row across pages when pagination completes', async () => {
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse(200, {
+          data: [{ campaign_id: 'c1', spend: '10' }],
+          paging: { next: 'https://graph.facebook.com/next-page-2' }
+        }))
+        .mockResolvedValueOnce(jsonResponse(200, { data: [{ campaign_id: 'c2', spend: '20' }] }));
+
+      const rows = await service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31');
+
+      expect(rows.map(r => r.campaign_id)).toEqual(['c1', 'c2']);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(mockFetch.mock.calls[1]?.[0]).toBe('https://graph.facebook.com/next-page-2');
+    });
+
+    it('throws MetaApiError on an API error response instead of returning []', async () => {
+      mockFetch.mockResolvedValue(jsonResponse(400, metaError(190, 'Invalid OAuth access token')));
+
+      const error = await service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31').catch(e => e);
+
+      expect(error).toBeInstanceOf(MetaApiError);
+      expect(error).toMatchObject({ code: 190, httpStatus: 400, partial: false, isRateLimit: false });
+      expect(error.message).toContain('Invalid OAuth access token');
+      // Non-throttling errors are not retried.
       expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws MetaApiError when a 200 response carries an error body', async () => {
+      mockFetch.mockResolvedValue(jsonResponse(200, metaError(100, 'Invalid parameter')));
+
+      await expect(service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31'))
+        .rejects.toMatchObject({ name: 'MetaApiError', code: 100 });
+    });
+
+    it('throws (no partial data) when a later pagination page fails, and does not cache it', async () => {
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse(200, {
+          data: [{ campaign_id: 'c1', spend: '10' }],
+          paging: { next: 'https://graph.facebook.com/next-page-2' }
+        }))
+        .mockResolvedValueOnce(jsonResponse(400, metaError(100, 'Cursor expired')));
+
+      const error = await service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31').catch(e => e);
+
+      expect(error).toBeInstanceOf(MetaApiError);
+      expect(error.partial).toBe(true);
+      expect(error.code).toBe(100);
+
+      // The first page must not have been cached as a complete result.
+      mockFetch.mockResolvedValueOnce(jsonResponse(200, { data: [{ campaign_id: 'c1' }, { campaign_id: 'c2' }] }));
+      const rows = await service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31');
+      expect(rows).toHaveLength(2);
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('retries on Meta throttling code 17 and then succeeds', async () => {
+      jest.useFakeTimers();
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse(400, metaError(17, 'User request limit reached')))
+        .mockResolvedValueOnce(jsonResponse(200, { data: [{ campaign_id: 'c1', spend: '10' }] }));
+
+      const promise = service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31');
+      await jest.advanceTimersByTimeAsync(5000); // past the ~1s backoff
+
+      await expect(promise).resolves.toEqual([{ campaign_id: 'c1', spend: '10' }]);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['HTTP 429', jsonResponse(429, {})],
+      ['HTTP 503', jsonResponse(503, {})],
+      ['code 80004', jsonResponse(400, metaError(80004, 'Too many calls to this ad account'))],
+    ])('retries on %s', async (_label, failure) => {
+      jest.useFakeTimers();
+      mockFetch
+        .mockResolvedValueOnce(failure)
+        .mockResolvedValueOnce(jsonResponse(200, { data: [{ campaign_id: 'c1' }] }));
+
+      const promise = service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31');
+      await jest.advanceTimersByTimeAsync(5000);
+
+      await expect(promise).resolves.toHaveLength(1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives up after 3 throttled attempts and throws a rate-limit MetaApiError', async () => {
+      jest.useFakeTimers();
+      mockFetch.mockResolvedValue(jsonResponse(400, metaError(17, 'User request limit reached')));
+
+      const promise = service.getCampaignInsights(ACCOUNT, '2024-01-01', '2024-01-31');
+      const assertion = expect(promise).rejects.toMatchObject({ name: 'MetaApiError', code: 17, isRateLimit: true });
+      await jest.advanceTimersByTimeAsync(10000);
+
+      await assertion;
+      expect(mockFetch).toHaveBeenCalledTimes(3);
     });
   });
 });

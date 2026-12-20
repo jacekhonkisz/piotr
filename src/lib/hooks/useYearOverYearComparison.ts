@@ -104,6 +104,13 @@ export function useYearOverYearComparison({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Ignore results once the client/period/platform changed or the component
+    // unmounted, so a late response can never overwrite the current comparison.
+    let cancelled = false;
+    const setDataSafe = (value: YearOverYearData | null) => { if (!cancelled) setData(value); };
+    const setLoadingSafe = (value: boolean) => { if (!cancelled) setLoading(value); };
+    const setErrorSafe = (value: string | null) => { if (!cancelled) setError(value); };
+
     devLog('🔍 Hook useEffect triggered:', {
       enabled,
       clientId: clientId?.substring(0,8),
@@ -117,25 +124,25 @@ export function useYearOverYearComparison({
     
     if (!enabled) {
       devLog('🔍 Hook skipping fetch - disabled');
-      setData(null);
-      setError(null);
-      setLoading(false);
+      setDataSafe(null);
+      setErrorSafe(null);
+      setLoadingSafe(false);
       return;
     }
     
     if (!clientId) {
       devLog('🔍 Hook skipping fetch - missing clientId');
-      setData(null);
-      setError('Missing client ID');
-      setLoading(false);
+      setDataSafe(null);
+      setErrorSafe('Missing client ID');
+      setLoadingSafe(false);
       return;
     }
     
     if (!dateRange?.start || !dateRange?.end) {
       devLog('🔍 Hook skipping fetch - missing date range:', { dateRange });
-      setData(null);
-      setError('Missing date range');
-      setLoading(false);
+      setDataSafe(null);
+      setErrorSafe('Missing date range');
+      setLoadingSafe(false);
       return;
     }
     
@@ -156,23 +163,25 @@ export function useYearOverYearComparison({
       
       // Wait for the existing promise to complete
       if (cached.promise) {
-        setLoading(true);
+        setLoadingSafe(true);
         cached.promise.then(result => {
-          setData(result);
-          setLoading(false);
+          setDataSafe(result);
+          setLoadingSafe(false);
         }).catch(err => {
-          setError(err.message);
-          setLoading(false);
+          setErrorSafe(err.message);
+          setLoadingSafe(false);
         });
       }
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
     const fetchYearOverYearData = async () => {
       // Mark as in progress GLOBALLY
       const fetchPromise = (async () => {
-        setLoading(true);
-        setError(null);
+        setLoadingSafe(true);
+        setErrorSafe(null);
 
         try {
           devLog(`🔄 Fetching production comparison data (NO TIMEOUT) for ${platform}...`);
@@ -191,7 +200,7 @@ export function useYearOverYearComparison({
         }
         
         // Clear previous data immediately when platform changes
-        setData(null);
+        setDataSafe(null);
         
         // No timeout - let real data fetching take as long as needed
         const apiUrl = '/api/year-over-year-comparison';
@@ -214,8 +223,8 @@ export function useYearOverYearComparison({
         if (!response.ok) {
           if (response.status === 408) {
             devLog('⏰ API timed out - skipping comparisons');
-            setData(null);
-            setError('Comparison API timed out - comparisons disabled');
+            setDataSafe(null);
+            setErrorSafe('Comparison API timed out - comparisons disabled');
             return;
           }
           const errorData = await response.json();
@@ -236,16 +245,16 @@ export function useYearOverYearComparison({
         // Handle timeout response
         if (result.timeout) {
           devLog('⏰ API returned timeout - skipping comparisons');
-          setData(null);
-          setError('Comparison API timed out - comparisons disabled');
+          setDataSafe(null);
+          setErrorSafe('Comparison API timed out - comparisons disabled');
           return;
         }
         
         // Handle API errors
         if (result.error) {
           logger.error('❌ API returned error:', result.error);
-          setData(null);
-          setError(`API Error: ${result.error}`);
+          setDataSafe(null);
+          setErrorSafe(`API Error: ${result.error}`);
           return;
         }
         
@@ -260,10 +269,10 @@ export function useYearOverYearComparison({
         });
         
         if (hasComparison) {
-          setData(result);
+          setDataSafe(result);
           devLog('✅ Production comparison data fetched successfully');
         } else {
-          setData(null);
+          setDataSafe(null);
           devLog('ℹ️ No comparison data available for this period (expected behavior)');
         }
 
@@ -271,11 +280,11 @@ export function useYearOverYearComparison({
         } catch (err) {
           const errorMessage = err instanceof Error ? err.message : 'Unknown error';
           logger.error('❌ Error fetching comparison data:', errorMessage);
-          setError(errorMessage);
-          setData(null); // Clear any existing data
+          setErrorSafe(errorMessage);
+          setDataSafe(null); // Clear any existing data
           throw err;
         } finally {
-          setLoading(false);
+          setLoadingSafe(false);
           // Clean up global cache
           globalFetchCache.delete(fetchKey);
         }
@@ -292,8 +301,12 @@ export function useYearOverYearComparison({
     };
 
     fetchYearOverYearData().catch(err => {
-      logger.error('YoY fetch error:', err);
+      if (!cancelled) logger.error('YoY fetch error:', err);
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [clientId, dateRange.start, dateRange.end, enabled, platform]);
 
   return {

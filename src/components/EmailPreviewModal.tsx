@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { X, Eye, FileText, Save } from 'lucide-react';
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as sharedSupabase } from '@/lib/supabase';
 import { getMonthlyOfflineNarrative } from '@/lib/monthly-report-offline-narrative';
 import {
   getMicroConversionsForOfflineModel,
@@ -11,10 +12,9 @@ import {
   metaPhoneContactsForOffline
 } from '@/lib/offline-reservation-estimate';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+// Shared browser client (one GoTrue instance); untyped view for tables missing from database.types.
+const supabase = sharedSupabase as unknown as SupabaseClient;
+
 
 interface EmailPreviewModalProps {
   isOpen: boolean;
@@ -425,31 +425,12 @@ const EmailPreviewModal = React.memo(function EmailPreviewModal({
       const spendForCost = totalSpend;
       const costPercentage = totalPotentialValue > 0 ? (spendForCost / totalPotentialValue) * 100 : 0;
 
-      // Check if period has ended and try to get real summary from generated report
       const now = new Date();
       const endDate = new Date(dateRange.end);
       const isPeriodEnded = endDate < now;
       
-      let summary = '';
-      if (isPeriodEnded) {
-        // Try to get real summary from generated report
-        try {
-          const response = await fetch(`/api/generated-reports?clientId=${clientId}&periodStart=${dateRange.start}&periodEnd=${dateRange.end}`);
-          if (response.ok) {
-            const { report } = await response.json();
-            if (report && report.polish_summary) {
-              summary = report.polish_summary;
-            }
-          }
-        } catch (err) {
-          console.warn('Could not fetch generated report summary, using fallback');
-        }
-      }
-      
-      // Fallback to simple summary if no real one available
-      if (!summary) {
-        summary = `[Podsumowanie zostanie wygenerowane podczas wysyłania]`;
-      }
+      // The AI summary is generated when the report is sent; the preview shows a placeholder.
+      const summary = `[Podsumowanie zostanie wygenerowane podczas wysyłania]`;
 
       const reportData = {
         dateRange: `${dateRange.start} to ${dateRange.end}`,
@@ -1045,10 +1026,13 @@ Piotr`;
               {/* Tab Content */}
               {/* Tab 1: Preview - Shows dynamically generated email with REAL DATA */}
               {activeTab === 'preview' && (
-                <div className="border rounded-lg overflow-hidden bg-white p-6 min-h-[400px]">
-                  <div 
-                    className="prose max-w-none text-sm leading-relaxed"
-                    dangerouslySetInnerHTML={{ __html: previewData?.html || editableHtml }}
+                <div className="border rounded-lg overflow-hidden bg-white min-h-[400px]">
+                  {/* Sandboxed preview: no scripts, no same-origin access. */}
+                  <iframe
+                    title="Podgląd e-maila"
+                    sandbox=""
+                    srcDoc={previewData?.html || editableHtml}
+                    className="w-full h-[70vh] min-h-[400px] border-0 bg-white"
                   />
                 </div>
               )}
@@ -1218,7 +1202,7 @@ Piotr`;
                 <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
               </svg>
               <div className="text-sm text-green-800">
-                <strong>Potwierdź:</strong> Ten email zostanie rzeczywiście wysłany do klienta podczas automatycznego wysyłania. Każda zmiana w zakładce "Edytor HTML" będzie użyta w prawdziwym emailu.
+                <strong>Potwierdź:</strong> Ten email zostanie rzeczywiście wysłany do klienta podczas automatycznego wysyłania. Każda zmiana w zakładce &quot;Edytor HTML&quot; będzie użyta w prawdziwym emailu.
               </div>
             </div>
 

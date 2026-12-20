@@ -507,6 +507,16 @@ export async function POST(request: NextRequest) {
       console.error('❌ Client not found:', { clientId, error: clientError });
       return createErrorResponse('Client not found', 404);
     }
+
+    // Access control: clients may only fetch their own data; admins can fetch any
+    if (!canAccessClient(user, clientData.email)) {
+      logger.warn('🚫 Access denied - user cannot access this client', {
+        userId: user.id,
+        userRole: user.role,
+        clientId
+      });
+      return createErrorResponse('Access denied - you cannot access this client', 403);
+    }
     
     logger.info('Google Ads client found', {
       id: clientData.id,
@@ -1460,7 +1470,6 @@ export async function POST(request: NextRequest) {
       error: errorMessage,
       responseTime,
       debug: process.env.NODE_ENV === 'development' ? {
-        stack: error instanceof Error ? error.stack : null,
         name: error instanceof Error ? error.name : null
       } : undefined
     }, { status: statusCode });

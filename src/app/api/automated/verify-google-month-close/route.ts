@@ -86,6 +86,7 @@ export async function POST(request: NextRequest) {
       .eq('google_ads_enabled', true)
       .not('google_ads_customer_id', 'is', null)
       .order('created_at', { ascending: true })
+      .order('id', { ascending: true }) // tie-breaker: stable batches
       .range(offset, offset + limit - 1);
 
     if (clientError) {

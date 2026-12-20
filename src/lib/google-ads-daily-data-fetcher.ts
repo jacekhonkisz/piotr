@@ -212,7 +212,7 @@ export class GoogleAdsDailyDataFetcher {
         .from('daily_kpi_data')
         .select('*')
         .eq('client_id', clientId)
-        .eq('platform', 'google')
+        .eq('data_source', 'google_ads_api') // daily_kpi_data has no platform column
         .gte('date', dateStart)
         .lte('date', dateEnd)
         .order('date', { ascending: true });

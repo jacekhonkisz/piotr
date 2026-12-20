@@ -186,7 +186,7 @@ async function recollectMeta(
     impressions: a.impressions + (parseInt(c.impressions) || 0),
     clicks: a.clicks + (parseInt(c.inline_link_clicks || c.clicks) || 0),
     conversions: a.conversions + (parseInt(c.conversions) || 0),
-    reach: a.reach + (parseInt(c.reach) || 0),
+    reach: Math.max(a.reach, parseInt(c.reach) || 0), // not additive across campaigns: max = lower bound
   }), { spend: 0, impressions: 0, clicks: 0, conversions: 0, reach: 0 });
 
   let averageCtr: number;

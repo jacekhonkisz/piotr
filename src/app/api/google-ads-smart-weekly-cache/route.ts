@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getGoogleAdsSmartWeekCacheData } from '../../../lib/google-ads-smart-cache-helper';
-import { authenticateRequest, createErrorResponse } from '../../../lib/auth-middleware';
+import { authenticateRequest, createErrorResponse, verifyClientAccess } from '../../../lib/auth-middleware';
 import logger from '../../../lib/logger';
 
 export async function POST(request: NextRequest) {
@@ -23,6 +23,10 @@ export async function POST(request: NextRequest) {
     if (!clientId) {
       return createErrorResponse('Client ID required', 400);
     }
+
+    // Ownership check: clients may only access their own data
+    const denied = await verifyClientAccess(user, clientId);
+    if (denied) return denied;
     
     logger.info('Google Ads weekly data processing', {
       clientId,

@@ -11,7 +11,9 @@ interface MetaAPIResponse {
   error?: {
     message: string;
     type: string;
+    /** Meta Graph error code when the body has one, otherwise the HTTP status (0 = network, 408 = timeout). */
     code: number;
+    http_status?: number;
     error_subcode?: number;
     fbtrace_id?: string;
   };
@@ -23,6 +25,61 @@ interface MetaAPIResponse {
     next?: string;
     previous?: string;
   };
+}
+
+/**
+ * Typed error thrown by core Meta insights calls (campaign insights) so callers
+ * can tell "the API failed" apart from "the API returned no rows". Callers must
+ * never treat this as an empty result and write zeros over stored data.
+ */
+export class MetaApiError extends Error {
+  /** Meta Graph error code when present (e.g. 17 = user rate limit), otherwise the HTTP status (0 = network). */
+  readonly code: number;
+  readonly httpStatus?: number;
+  readonly type?: string;
+  readonly subcode?: number;
+  readonly fbtraceId?: string;
+  /** True when some pages were fetched but pagination did not complete. */
+  readonly partial: boolean;
+
+  constructor(
+    message: string,
+    opts: { code: number; httpStatus?: number; type?: string; subcode?: number; fbtraceId?: string; partial?: boolean }
+  ) {
+    super(message);
+    this.name = 'MetaApiError';
+    this.code = opts.code;
+    this.httpStatus = opts.httpStatus;
+    this.type = opts.type;
+    this.subcode = opts.subcode;
+    this.fbtraceId = opts.fbtraceId;
+    this.partial = opts.partial ?? false;
+  }
+
+  get isRateLimit(): boolean {
+    return META_RATE_LIMIT_CODES.has(this.code) || this.httpStatus === 429;
+  }
+}
+
+/** Meta Graph API throttling codes: 4 app, 17 user, 32 page, 613 calls-per-time, 80004 ads insights. */
+const META_RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80004]);
+const MAX_REQUEST_ATTEMPTS = 3;
+
+function isRetryableMetaError(error: NonNullable<MetaAPIResponse['error']>): boolean {
+  if (META_RATE_LIMIT_CODES.has(error.code)) return true;
+  const status = error.http_status;
+  return status === 429 || (typeof status === 'number' && status >= 500);
+}
+
+function toMetaApiError(error: NonNullable<MetaAPIResponse['error']>, partial = false): MetaApiError {
+  return new MetaApiError(`Meta API error (${error.code}): ${error.message}`, {
+    code: error.code,
+    httpStatus: error.http_status,
+    type: error.type,
+    subcode: error.error_subcode,
+    fbtraceId: error.fbtrace_id,
+    partial,
+  });
 }
 
 interface CacheEntry {
@@ -74,15 +131,11 @@ class MemoryManagedCache {
       this.performCleanup();
     }, 2 * 60 * 1000);
 
-    // Cleanup on process exit
-    process.on('exit', () => {
-      this.destroy();
-    });
-    
-    process.on('SIGINT', () => {
-      this.destroy();
-      process.exit(0);
-    });
+    // Don't keep a serverless/Node process alive just for the cleanup timer.
+    // (No process signal handlers here: a library must never call process.exit.)
+    if (typeof this.cleanupInterval.unref === 'function') {
+      this.cleanupInterval.unref();
+    }
   }
 
   private calculateSize(data: any): number {
@@ -308,7 +361,7 @@ export class MetaAPIServiceOptimized {
    * Fetch all pages of an insights endpoint (Graph API default limit would truncate campaigns).
    * Follows `paging.next` until exhausted. Same auth as makeRequest.
    */
-  private async fetchAllInsightsPages(firstUrl: string): Promise<MetaAPIResponse> {
+  private async fetchAllInsightsPages(firstUrl: string): Promise<MetaAPIResponse & { partial?: boolean }> {
     const merged: any[] = [];
     let url: string | undefined = firstUrl;
     let page = 0;
@@ -322,12 +375,14 @@ export class MetaAPIServiceOptimized {
         if (page === 1) {
           return response;
         }
-        logger.warn('Meta API: Insights pagination error after partial fetch; returning rows retrieved so far', {
+        // A partial result is NOT a success: returning only the first pages would
+        // under-report spend/conversions and get cached as if it were complete.
+        logger.error('Meta API: Insights pagination failed after partial fetch; discarding partial rows', {
           page,
-          rows: merged.length,
+          rowsDiscarded: merged.length,
           error: response.error
         });
-        return { data: merged };
+        return { error: response.error, partial: true };
       }
 
       const chunk = response.data || [];
@@ -340,16 +395,46 @@ export class MetaAPIServiceOptimized {
       url = next;
     }
 
-    if (page >= maxPages) {
-      logger.warn(`Meta API: Insights pagination stopped at ${maxPages} pages (${merged.length} rows)`);
-    }
-    return { data: merged };
+    logger.error(`Meta API: Insights pagination stopped at ${maxPages} pages (${merged.length} rows) - result incomplete`);
+    return {
+      error: {
+        message: `Insights pagination exceeded ${maxPages} pages; result incomplete`,
+        type: 'pagination_limit',
+        code: 0
+      },
+      partial: true
+    };
   }
 
   /**
-   * Make API request with timeout and error handling
+   * Make API request with timeout, error handling and bounded retry with backoff
+   * for Meta throttling codes (4, 17, 32, 613, 80004) and HTTP 429/5xx.
+   * Never throws: errors come back as `{ error }`.
    */
   private async makeRequest(url: string, options: RequestInit = {}): Promise<MetaAPIResponse> {
+    let lastResponse: MetaAPIResponse = { error: { message: 'No attempt made', type: 'unknown', code: 0 } };
+
+    for (let attempt = 1; attempt <= MAX_REQUEST_ATTEMPTS; attempt++) {
+      lastResponse = await this.makeSingleRequest(url, options);
+      const error = lastResponse.error;
+      if (!error || !isRetryableMetaError(error) || attempt === MAX_REQUEST_ATTEMPTS) {
+        return lastResponse;
+      }
+
+      // Exponential backoff with jitter: ~1s, ~2s (bounded so serverless budgets hold).
+      const delayMs = Math.min(1000 * 2 ** (attempt - 1), 4000) + Math.floor(Math.random() * 250);
+      logger.warn(`Meta API: retryable error (code ${error.code}, http ${error.http_status ?? 'n/a'}); retrying in ${delayMs}ms`, {
+        attempt,
+        maxAttempts: MAX_REQUEST_ATTEMPTS,
+        message: error.message
+      });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+
+    return lastResponse;
+  }
+
+  private async makeSingleRequest(url: string, options: RequestInit = {}): Promise<MetaAPIResponse> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.requestTimeout);
 
@@ -372,14 +457,28 @@ export class MetaAPIServiceOptimized {
           error: {
             message: errorData.error?.message || `HTTP ${response.status}`,
             type: errorData.error?.type || 'http_error',
-            code: response.status,
+            code: typeof errorData.error?.code === 'number' ? errorData.error.code : response.status,
+            http_status: response.status,
             error_subcode: errorData.error?.error_subcode,
             fbtrace_id: errorData.error?.fbtrace_id
           }
         };
       }
 
-      return await response.json();
+      const body = await response.json();
+      if (body && body.error) {
+        return {
+          error: {
+            message: body.error.message || 'Unknown Meta API error',
+            type: body.error.type || 'api_error',
+            code: typeof body.error.code === 'number' ? body.error.code : response.status,
+            http_status: response.status,
+            error_subcode: body.error.error_subcode,
+            fbtrace_id: body.error.fbtrace_id
+          }
+        };
+      }
+      return body;
 
     } catch (error) {
       clearTimeout(timeoutId);
@@ -546,7 +645,9 @@ export class MetaAPIServiceOptimized {
   }
 
   /**
-   * Get campaign insights with performance metrics
+   * Get campaign insights with performance metrics.
+   * Throws MetaApiError on API failure or incomplete pagination; an empty array
+   * means the API positively returned no rows for the range.
    */
   async getCampaignInsights(adAccountId: string, dateStart: string, dateEnd: string, timeIncrement?: number): Promise<any[]> {
     const endpoint = `act_${adAccountId}/insights`;
@@ -573,8 +674,10 @@ export class MetaAPIServiceOptimized {
     const response = await this.fetchAllInsightsPages(url);
 
     if (response.error) {
+      // Core totals: THROW so callers never mistake an API failure for "no data"
+      // and overwrite stored data with zeros.
       logger.error('Meta API: Campaign insights fetch failed:', response.error);
-      return [];
+      throw toMetaApiError(response.error, response.partial === true);
     }
 
     const insights = response.data || [];
@@ -784,6 +887,7 @@ export class MetaAPIServiceOptimized {
 
     const combinedResponse = await this.fetchAllInsightsPages(buildUrl('country,region'));
     let rawRows = combinedResponse.data || [];
+    let hadFetchError = false;
 
     if (combinedResponse.error && rawRows.length === 0) {
       logger.warn('Meta API: country,region geographic breakdown failed; falling back to separate country and region calls', combinedResponse.error);
@@ -794,9 +898,11 @@ export class MetaAPIServiceOptimized {
       ]);
 
       if (regionResponse.error) {
+        hadFetchError = true;
         logger.warn('Meta API: Region geographic fallback failed:', regionResponse.error);
       }
       if (countryResponse.error) {
+        hadFetchError = true;
         logger.warn('Meta API: Country geographic fallback failed:', countryResponse.error);
       }
 
@@ -883,7 +989,11 @@ export class MetaAPIServiceOptimized {
       }))
       .sort((a, b) => b.reservation_value - a.reservation_value || b.spend - a.spend);
 
-    this.setCachedResponse(cacheKey, transformedData);
+    // Supplementary breakdown: a failed fetch degrades to fewer/no rows, but don't
+    // cache that degraded result as if it were complete.
+    if (!hadFetchError) {
+      this.setCachedResponse(cacheKey, transformedData);
+    }
     logger.info(`Meta API: Fetched ${transformedData.length} geographic records with conversion data`);
     return transformedData;
   }

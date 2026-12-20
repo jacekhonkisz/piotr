@@ -1,7 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as sharedSupabase } from '../lib/supabase';
+
+// Shared browser client (one GoTrue instance); untyped view for tables missing from database.types.
+const supabase = sharedSupabase as unknown as SupabaseClient;
 
 interface QuickAddClientProps {
   onSuccess?: () => void;
@@ -28,10 +32,6 @@ export default function QuickAddClient({ onSuccess, onCancel }: QuickAddClientPr
     setStatus('Creating client...');
 
     try {
-      const supabase = createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-      );
 
       // Step 1: Create client record
       const { data: client, error: clientError } = await supabase

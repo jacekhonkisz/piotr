@@ -193,6 +193,7 @@ export async function saveMonthlySummary(params: {
     client_id: clientId,
     summary_type: 'monthly',
     summary_date: summaryDate,
+    platform: 'meta',
     total_spend: metrics.total_spend,
     total_impressions: metrics.total_impressions,
     total_clicks: metrics.total_clicks,
@@ -220,7 +221,8 @@ export async function saveMonthlySummary(params: {
   return await atomicUpsert([{
     table: 'campaign_summaries',
     data: summaryRecord,
-    conflictColumns: 'client_id,summary_type,summary_date',
+    // Unique key on campaign_summaries includes platform (same as every other writer).
+    conflictColumns: 'client_id,summary_type,summary_date,platform',
     validate: false // campaign_summaries doesn't use our validator
   }], supabaseClient);
 }
@@ -242,11 +244,17 @@ export async function saveDailyDataAtomic(params: {
     date: dailyRecord.date
   });
 
+  // daily_kpi_data is unique per (client_id, date, data_source): Meta and Google
+  // rows for the same day coexist, so every write must name its source.
+  if (!dailyRecord?.data_source) {
+    throw new Error('saveDailyDataAtomic: dailyRecord.data_source is required (meta_api | google_ads_api)');
+  }
+
   // Use atomic upsert with validation
   return await atomicUpsert([{
     table: 'daily_kpi_data',
     data: dailyRecord,
-    conflictColumns: 'client_id,date',
+    conflictColumns: 'client_id,date,data_source',
     validate: true // Enable Step 1 validation
   }], supabaseClient);
 }

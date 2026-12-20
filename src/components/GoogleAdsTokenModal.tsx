@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
 import { 
   X, 
   RefreshCw, 
@@ -42,11 +42,6 @@ export default function GoogleAdsTokenModal({ isOpen, onClose, onSuccess, client
     type: 'idle' | 'success' | 'error' | 'validating';
     message: string;
   }>({ type: 'idle', message: '' });
-
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
 
   // Fetch existing tokens when modal opens
   useEffect(() => {
@@ -102,9 +97,8 @@ export default function GoogleAdsTokenModal({ isOpen, onClose, onSuccess, client
 
     // Validation based on token type
     if (tokenType === 'refresh_token') {
-      // Allow both refresh tokens (1//) and developer tokens (for testing)
-      if (!refreshToken.startsWith('1//') && refreshToken !== 'WCX04VxQqB0fsV0YDX0w1g') {
-        setStatus({ type: 'error', message: 'Refresh token powinien zaczynać się od "1//" lub być developer tokenem do testów' });
+      if (!refreshToken.startsWith('1//')) {
+        setStatus({ type: 'error', message: 'Refresh token powinien zaczynać się od "1//"' });
         return;
       }
     } else {
@@ -370,15 +364,8 @@ export default function GoogleAdsTokenModal({ isOpen, onClose, onSuccess, client
                 </button>
               </div>
               <p className="text-xs text-gray-500 mt-1">
-                Powinien zaczynać się od "1//" - jeden token dla wszystkich klientów
+                Powinien zaczynać się od &quot;1//&quot; - jeden token dla wszystkich klientów
               </p>
-              <button
-                onClick={() => setRefreshToken('WCX04VxQqB0fsV0YDX0w1g')}
-                disabled={loading || validating}
-                className="mt-2 text-sm text-blue-600 hover:text-blue-800 underline disabled:opacity-50"
-              >
-                🧪 Test: Użyj Developer Token jako Refresh Token
-              </button>
             </div>
           ) : (
             <div>
@@ -420,12 +407,11 @@ export default function GoogleAdsTokenModal({ isOpen, onClose, onSuccess, client
               </h3>
               <ol className="text-sm text-blue-800 space-y-2">
                 <li>1. <a href="https://developers.google.com/oauthplayground/" target="_blank" className="underline">OAuth Playground</a></li>
-                <li>2. ⚙️ → "Use your own OAuth credentials"</li>
-                <li>3. Client ID: <code className="bg-blue-100 px-1 rounded text-xs break-all">1000164558061-q3du2rn10omdb5g0a0h6rbh10g7p6t9m.apps.googleusercontent.com</code></li>
-                <li>4. Client Secret: <code className="bg-blue-100 px-1 rounded text-xs break-all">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</code></li>
-                <li>5. Google Ads API v14 → <code className="bg-blue-100 px-1 rounded text-xs break-all">https://www.googleapis.com/auth/adwords</code></li>
-                <li>6. Autoryzuj z Manager (293-100-0497) → Skopiuj "Refresh token"</li>
-                <li><strong>Alternatywa:</strong> Użyj Developer Token: <code className="bg-blue-100 px-1 rounded text-xs">WCX04VxQqB0fsV0YDX0w1g</code></li>
+                <li>2. ⚙️ → &quot;Use your own OAuth credentials&quot;</li>
+                <li>3. Client ID: wpisz Client ID aplikacji OAuth (Google Cloud Console → APIs &amp; Services → Credentials)</li>
+                <li>4. Client Secret: wpisz Client Secret tej samej aplikacji OAuth (nie jest wyświetlany w panelu)</li>
+                <li>5. Google Ads API → <code className="bg-blue-100 px-1 rounded text-xs break-all">https://www.googleapis.com/auth/adwords</code></li>
+                <li>6. Autoryzuj kontem Managera (MCC) → Skopiuj &quot;Refresh token&quot;</li>
               </ol>
             </div>
           ) : (
@@ -440,12 +426,11 @@ export default function GoogleAdsTokenModal({ isOpen, onClose, onSuccess, client
                   <p className="font-medium mb-2">Kroki do utworzenia System User Token:</p>
                   <ol className="space-y-2 ml-4">
                     <li>1. <a href="https://developers.google.com/oauthplayground/" target="_blank" className="underline">OAuth Playground</a></li>
-                    <li>2. ⚙️ → "Use your own OAuth credentials"</li>
-                    <li>3. Client ID: <code className="bg-green-100 px-1 rounded text-xs break-all">1000164558061-q3du2rn10omdb5g0a0h6rbh10g7p6t9m.apps.googleusercontent.com</code></li>
-                    <li>4. Client Secret: <code className="bg-green-100 px-1 rounded text-xs break-all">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</code></li>
-                    <li>5. Google Ads API v14 → <code className="bg-green-100 px-1 rounded text-xs break-all">https://www.googleapis.com/auth/adwords</code></li>
-                    <li>6. Autoryzuj z Manager (293-100-0497) → Utwórz System User Token</li>
-                    <li><strong>Alternatywa:</strong> Użyj Developer Token: <code className="bg-green-100 px-1 rounded text-xs">WCX04VxQqB0fsV0YDX0w1g</code></li>
+                    <li>2. ⚙️ → &quot;Use your own OAuth credentials&quot;</li>
+                    <li>3. Client ID: wpisz Client ID aplikacji OAuth (Google Cloud Console → APIs &amp; Services → Credentials)</li>
+                    <li>4. Client Secret: wpisz Client Secret tej samej aplikacji OAuth (nie jest wyświetlany w panelu)</li>
+                    <li>5. Google Ads API → <code className="bg-green-100 px-1 rounded text-xs break-all">https://www.googleapis.com/auth/adwords</code></li>
+                    <li>6. Autoryzuj kontem Managera (MCC) → Utwórz System User Token</li>
                   </ol>
                 </div>
               </div>

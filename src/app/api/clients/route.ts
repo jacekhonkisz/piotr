@@ -61,8 +61,12 @@ export async function GET(request: NextRequest) {
       .eq('admin_id', user.id);
 
     // Apply search filter
-    if (search) {
-      query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%,company.ilike.%${search}%`);
+    // Strip PostgREST filter metacharacters and quote the value so user input
+    // cannot inject additional filter conditions into .or()
+    const safeSearch = search.replace(/[,()*"\\]/g, '').trim();
+    if (safeSearch) {
+      const pattern = `"%${safeSearch}%"`;
+      query = query.or(`name.ilike.${pattern},email.ilike.${pattern},company.ilike.${pattern}`);
     }
 
     // Apply status filter

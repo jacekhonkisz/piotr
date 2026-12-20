@@ -1,17 +1,16 @@
 /**
  * AI Summary Generator Tests
- * 
- * Comprehensive tests for AI summary generation functionality
+ *
+ * Covers when the generator falls back to the local Polish summary instead of
+ * calling OpenAI, and how the OpenAI call is made (bounded by an AbortController
+ * signal, retried, rate-limited, cost-tracked).
  */
 
 import { generateAISummary } from '../ai-summary-generator';
-import { ExecutiveSummaryData } from '../ai-summary-generator';
 
-// Mock the dependencies
 jest.mock('../logger', () => ({
-  info: jest.fn(),
-  warn: jest.fn(),
-  error: jest.fn()
+  __esModule: true,
+  default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 
 jest.mock('../ai-summary-config', () => ({
@@ -21,41 +20,49 @@ jest.mock('../ai-summary-config', () => ({
       maxTokens: 300,
       temperature: 0.5,
       maxRetries: 3,
-      retryDelayMs: 1000
+      // Keep retry backoff tiny so the retry tests run fast with real timers.
+      retryDelayMs: 1,
     },
     costControl: {
       maxDailyCost: 10.0,
       maxMonthlyCost: 300.0,
-      costPerToken: 0.0015 / 1000
+      costPerToken: 0.0015 / 1000,
     },
     fallback: {
       enabled: true,
       useInDevelopment: true,
-      useInCheapMode: true
-    }
+      useInCheapMode: true,
+    },
   })),
-  validateConfig: jest.fn(() => ({ isValid: true, errors: [] }))
+  validateConfig: jest.fn(() => ({ isValid: true, errors: [] })),
 }));
 
-jest.mock('../ai-summary-rate-limiter', () => ({
-  getInstance: jest.fn(() => ({
+// The generator uses the default-exported singletons (Class.getInstance()).
+jest.mock('../ai-summary-rate-limiter', () => {
+  const instance = {
     checkRateLimit: jest.fn(() => ({ allowed: true })),
-    recordRequest: jest.fn()
-  }))
-}));
+    recordRequest: jest.fn(),
+  };
+  return { __esModule: true, default: { getInstance: () => instance } };
+});
 
-jest.mock('../ai-summary-cost-tracker', () => ({
-  getInstance: jest.fn(() => ({
+jest.mock('../ai-summary-cost-tracker', () => {
+  const instance = {
     checkDailyLimit: jest.fn(() => ({ exceeded: false, current: 0, limit: 10 })),
-    recordCost: jest.fn()
-  }))
-}));
+    recordCost: jest.fn(),
+  };
+  return { __esModule: true, default: { getInstance: () => instance } };
+});
 
-// Mock fetch for OpenAI API calls
-global.fetch = jest.fn();
+const rateLimiter = () => require('../ai-summary-rate-limiter').default.getInstance();
+const costTracker = () => require('../ai-summary-cost-tracker').default.getInstance();
+
+// Fallback summaries open with "W okresie <dates> analizowaliśmy kampanie reklamowe".
+// The date part is rendered in the process's local timezone, so match around it.
+const FALLBACK_INTRO = /^W okresie .+ analizowaliśmy kampanie reklamowe/;
 
 describe('AI Summary Generator', () => {
-  const mockSummaryData: ExecutiveSummaryData = {
+  const mockSummaryData = {
     totalSpend: 1000,
     totalImpressions: 10000,
     totalClicks: 100,
@@ -66,242 +73,156 @@ describe('AI Summary Generator', () => {
     currency: 'PLN',
     dateRange: {
       start: '2024-01-01',
-      end: '2024-01-31'
+      end: '2024-01-31',
     },
     clientName: 'Test Client',
     reservations: 5,
     reservationValue: 1000,
     roas: 1.0,
-    costPerReservation: 200.0
+    costPerReservation: 200.0,
   };
+
+  const env = process.env as Record<string, string | undefined>;
+  const originalEnv = { ...process.env };
 
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.NODE_ENV = 'test';
-    process.env.OPENAI_API_KEY = 'test-key';
+    global.fetch = jest.fn();
+    env.NODE_ENV = 'production';
+    env.OPENAI_API_KEY = 'test-key';
+    // next/jest loads .env files; a localhost app URL would force dev-mode fallback.
+    delete env.NEXT_PUBLIC_APP_URL;
+    delete env.AI_CHEAP_MODE;
   });
 
-  describe('generateAISummary', () => {
-    it('should return fallback summary in development mode', async () => {
-      process.env.NODE_ENV = 'development';
-      
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  const okResponse = (content: string) => ({
+    ok: true,
+    status: 200,
+    json: jest.fn().mockResolvedValue({ choices: [{ message: { content } }] }),
+  });
+
+  describe('fallback summary (no OpenAI call)', () => {
+    it('is used in development mode', async () => {
+      env.NODE_ENV = 'development';
+
       const result = await generateAISummary(mockSummaryData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
-      expect(result).toContain('[DEV MODE - Fallback Summary]');
+
+      expect(result).toMatch(FALLBACK_INTRO);
+      expect(result).toContain('1000,00');
+      expect(result).toContain('2024');
+      expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('should return fallback summary when cheap mode is enabled', async () => {
-      process.env.AI_CHEAP_MODE = 'true';
-      
+    it('is used when cheap mode is enabled', async () => {
+      env.AI_CHEAP_MODE = 'true';
+
       const result = await generateAISummary(mockSummaryData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
-      expect(result).toContain('[DEV MODE - Fallback Summary]');
+
+      expect(result).toMatch(FALLBACK_INTRO);
+      expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('should return fallback summary when rate limit is exceeded', async () => {
-      const { AISummaryRateLimiter } = require('../ai-summary-rate-limiter');
-      const mockRateLimiter = AISummaryRateLimiter.getInstance();
-      mockRateLimiter.checkRateLimit.mockReturnValue({
-        allowed: false,
-        reason: 'Rate limit exceeded'
-      });
-      
+    it('is used when the rate limit is exceeded', async () => {
+      rateLimiter().checkRateLimit.mockReturnValueOnce({ allowed: false, reason: 'Rate limit exceeded' });
+
       const result = await generateAISummary(mockSummaryData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
+
+      expect(result).toMatch(FALLBACK_INTRO);
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(rateLimiter().recordRequest).not.toHaveBeenCalled();
     });
 
-    it('should return fallback summary when daily cost limit is exceeded', async () => {
-      const { AISummaryCostTracker } = require('../ai-summary-cost-tracker');
-      const mockCostTracker = AISummaryCostTracker.getInstance();
-      mockCostTracker.checkDailyLimit.mockReturnValue({
-        exceeded: true,
-        current: 15,
-        limit: 10
-      });
-      
+    it('is used when the daily cost limit is exceeded', async () => {
+      costTracker().checkDailyLimit.mockReturnValueOnce({ exceeded: true, current: 15, limit: 10 });
+
       const result = await generateAISummary(mockSummaryData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
+
+      expect(result).toMatch(FALLBACK_INTRO);
+      expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('should return fallback summary for invalid input data', async () => {
-      const invalidData = {
-        ...mockSummaryData,
-        clientName: '' // Invalid: empty client name
-      };
-      
-      const result = await generateAISummary(invalidData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
-    });
+    it.each([
+      ['empty client name', { clientName: '' }],
+      ['empty start date', { dateRange: { start: '', end: '2024-01-31' } }],
+      ['negative spend', { totalSpend: -1000 }],
+      ['non-numeric impressions', { totalImpressions: 'many' as unknown as number }],
+    ])('is used for invalid input (%s)', async (_label, override) => {
+      const result = await generateAISummary({ ...mockSummaryData, ...override });
 
-    it('should call OpenAI API in production mode', async () => {
-      process.env.NODE_ENV = 'production';
-      process.env.AI_CHEAP_MODE = 'false';
-      
-      const mockResponse = {
-        ok: true,
-        json: jest.fn().mockResolvedValue({
-          choices: [{
-            message: {
-              content: 'Test AI summary response'
-            }
-          }]
-        })
-      };
-      
-      (global.fetch as jest.Mock).mockResolvedValue(mockResponse);
-      
+      expect(result).toContain('analizowaliśmy kampanie reklamowe');
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('OpenAI call', () => {
+    it('calls the chat completions API with a bounded (abortable) request', async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(okResponse('Test AI summary response'));
+
       const result = await generateAISummary(mockSummaryData);
-      
+
+      expect(global.fetch).toHaveBeenCalledTimes(1);
       expect(global.fetch).toHaveBeenCalledWith(
         'https://api.openai.com/v1/chat/completions',
         expect.objectContaining({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer test-key'
+            Authorization: 'Bearer test-key',
           },
-          body: expect.stringContaining('gpt-3.5-turbo')
+          body: expect.stringContaining('gpt-3.5-turbo'),
+          signal: expect.any(AbortSignal),
         })
       );
-      
       expect(result).toBe('Test AI summary response');
     });
 
-    it('should retry on OpenAI API failures', async () => {
-      process.env.NODE_ENV = 'production';
-      process.env.AI_CHEAP_MODE = 'false';
-      
-      const mockResponse = {
-        ok: false,
-        status: 500,
-        statusText: 'Internal Server Error'
-      };
-      
-      (global.fetch as jest.Mock).mockResolvedValue(mockResponse);
-      
+    it('retries on server errors and falls back after the last attempt', async () => {
+      (global.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 500, statusText: 'Internal Server Error' });
+
       const result = await generateAISummary(mockSummaryData);
-      
-      // Should retry 3 times, then return fallback
+
       expect(global.fetch).toHaveBeenCalledTimes(3);
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
+      expect(result).toMatch(FALLBACK_INTRO);
     });
 
-    it('should handle rate limit responses with retry-after header', async () => {
-      process.env.NODE_ENV = 'production';
-      process.env.AI_CHEAP_MODE = 'false';
-      
-      const mockResponse = {
+    it('succeeds on a later attempt after a transient error', async () => {
+      (global.fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: false, status: 502, statusText: 'Bad Gateway' })
+        .mockResolvedValueOnce(okResponse('Second try'));
+
+      const result = await generateAISummary(mockSummaryData);
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(result).toBe('Second try');
+    });
+
+    it('retries 429 responses and falls back when every attempt is rate limited', async () => {
+      (global.fetch as jest.Mock).mockResolvedValue({
         ok: false,
         status: 429,
         statusText: 'Too Many Requests',
-        headers: {
-          get: jest.fn().mockReturnValue('60')
-        }
-      };
-      
-      (global.fetch as jest.Mock).mockResolvedValue(mockResponse);
-      
+        // No retry-after: exponential backoff based on retryDelayMs (1ms in this config).
+        headers: { get: jest.fn().mockReturnValue(null) },
+      });
+
       const result = await generateAISummary(mockSummaryData);
-      
-      // Should retry after rate limit
+
       expect(global.fetch).toHaveBeenCalledTimes(3);
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
+      expect(result).toMatch(FALLBACK_INTRO);
     });
 
-    it('should record cost and rate limit data', async () => {
-      process.env.NODE_ENV = 'production';
-      process.env.AI_CHEAP_MODE = 'false';
-      
-      const mockResponse = {
-        ok: true,
-        json: jest.fn().mockResolvedValue({
-          choices: [{
-            message: {
-              content: 'Test AI summary response'
-            }
-          }]
-        })
-      };
-      
-      (global.fetch as jest.Mock).mockResolvedValue(mockResponse);
-      
-      const { AISummaryRateLimiter } = require('../ai-summary-rate-limiter');
-      const { AISummaryCostTracker } = require('../ai-summary-cost-tracker');
-      const mockRateLimiter = AISummaryRateLimiter.getInstance();
-      const mockCostTracker = AISummaryCostTracker.getInstance();
-      
+    it('records the request for rate limiting and the cost of a successful call', async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(okResponse('Test AI summary response'));
+
       await generateAISummary(mockSummaryData, 'test-client-id');
-      
-      expect(mockRateLimiter.recordRequest).toHaveBeenCalledWith('test-client-id');
-      expect(mockCostTracker.recordCost).toHaveBeenCalledWith(expect.any(Number));
-    });
-  });
 
-  describe('Data validation', () => {
-    it('should validate required fields', async () => {
-      const invalidData = {
-        totalSpend: 1000,
-        totalImpressions: 10000,
-        totalClicks: 100,
-        totalConversions: 5,
-        averageCtr: 1.0,
-        averageCpc: 10.0,
-        averageCpa: 200.0,
-        currency: 'PLN',
-        dateRange: {
-          start: '2024-01-01',
-          end: '2024-01-31'
-        },
-        clientName: '', // Invalid: empty client name
-        reservations: 5,
-        reservationValue: 1000,
-        roas: 1.0,
-        costPerReservation: 200.0
-      };
-      
-      const result = await generateAISummary(invalidData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
-    });
-
-    it('should validate date range', async () => {
-      const invalidData = {
-        ...mockSummaryData,
-        dateRange: {
-          start: '', // Invalid: empty start date
-          end: '2024-01-31'
-        }
-      };
-      
-      const result = await generateAISummary(invalidData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
-    });
-
-    it('should validate numeric values', async () => {
-      const invalidData = {
-        ...mockSummaryData,
-        totalSpend: -1000 // Invalid: negative spend
-      };
-      
-      const result = await generateAISummary(invalidData);
-      
-      expect(result).toContain('W okresie od');
-      expect(result).toContain('kampanie reklamowe');
+      expect(rateLimiter().checkRateLimit).toHaveBeenCalledWith('test-client-id');
+      expect(rateLimiter().recordRequest).toHaveBeenCalledWith('test-client-id');
+      expect(costTracker().recordCost).toHaveBeenCalledWith(expect.any(Number));
     });
   });
 });

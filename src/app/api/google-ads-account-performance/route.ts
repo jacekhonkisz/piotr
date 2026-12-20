@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { GoogleAdsAPIService } from '../../../lib/google-ads-api';
 import logger from '../../../lib/logger';
+import { authorizeClientAccess } from '../../../lib/auth-middleware';
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -25,6 +28,19 @@ export async function POST(request: NextRequest) {
         { error: 'Missing required fields: clientId, dateStart, dateEnd' },
         { status: 400 }
       );
+    }
+
+    // Validate inputs before they are interpolated into GAQL
+    if (!DATE_RE.test(String(dateStart)) || !DATE_RE.test(String(dateEnd))) {
+      return NextResponse.json(
+        { error: 'Invalid date format (expected YYYY-MM-DD)' },
+        { status: 400 }
+      );
+    }
+
+    const access = await authorizeClientAccess(request, clientId);
+    if (!access.ok) {
+      return access.response;
     }
 
     // Get client credentials

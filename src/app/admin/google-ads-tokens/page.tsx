@@ -17,6 +17,7 @@ import {
   Facebook
 } from 'lucide-react';
 import { useAuth } from '../../../components/AuthProvider';
+import { supabase } from '../../../lib/supabase';
 import GoogleAdsTokenModal from '../../../components/GoogleAdsTokenModal';
 import { AdminLoading } from '../../../components/LoadingSpinner';
 
@@ -83,13 +84,21 @@ export default function GoogleAdsTokensPage() {
     }
   }, [user]);
 
+  // Admin APIs require the user's session token.
+  const getAuthHeaders = async (): Promise<Record<string, string>> => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {};
+  };
+
   const loadSettings = async () => {
     try {
-      const response = await fetch('/api/admin/google-ads-settings');
+      const response = await fetch('/api/admin/google-ads-settings', {
+        headers: await getAuthHeaders()
+      });
       if (response.ok) {
         const data = await response.json();
-        setSettings(data.settings);
-        setTokenHealth(data.health);
+        if (data.settings) setSettings(data.settings);
+        if (data.health) setTokenHealth(data.health);
         setLastUpdate(data.lastUpdate || '');
       }
     } catch (error) {
@@ -101,10 +110,12 @@ export default function GoogleAdsTokensPage() {
 
   const loadClients = async () => {
     try {
-      const response = await fetch('/api/clients');
+      const response = await fetch('/api/clients', {
+        headers: await getAuthHeaders()
+      });
       if (response.ok) {
         const data = await response.json();
-        const googleClients = data.clients.filter((client: any) => client.google_ads_customer_id);
+        const googleClients = (data.clients || []).filter((client: any) => client.google_ads_customer_id);
         setClients(googleClients);
       }
     } catch (error) {
@@ -115,7 +126,9 @@ export default function GoogleAdsTokensPage() {
   const loadPlatformHealth = async () => {
     setLoadingPlatformHealth(true);
     try {
-      const response = await fetch('/api/admin/platform-separation-health');
+      const response = await fetch('/api/admin/platform-separation-health', {
+        headers: await getAuthHeaders()
+      });
       if (response.ok) {
         const data = await response.json();
         setPlatformHealth(data.health);
@@ -133,7 +146,8 @@ export default function GoogleAdsTokensPage() {
     setTesting(true);
     try {
       const response = await fetch('/api/admin/test-google-ads-health', {
-        method: 'POST'
+        method: 'POST',
+        headers: await getAuthHeaders()
       });
 
       if (response.ok) {
@@ -300,8 +314,8 @@ export default function GoogleAdsTokensPage() {
                 <h3 className="font-medium text-blue-900 mb-2">Zarządzanie Tokenami</h3>
                 <div className="text-sm text-blue-800 space-y-2">
                   <div>• <strong>Manager Token:</strong> Jeden token dla wszystkich klientów</div>
-                  <div>• <strong>Client Tokens:</strong> Zarządzane przez "Dodaj Klienta"</div>
-                  <div>• <strong>Aktualizacja:</strong> Użyj przycisku "Aktualizuj Token" powyżej</div>
+                  <div>• <strong>Client Tokens:</strong> Zarządzane przez &quot;Dodaj Klienta&quot;</div>
+                  <div>• <strong>Aktualizacja:</strong> Użyj przycisku &quot;Aktualizuj Token&quot; powyżej</div>
                 </div>
               </div>
 
@@ -497,7 +511,7 @@ export default function GoogleAdsTokensPage() {
               ) : (
                 <>
                   <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>Kliknij "Odśwież" aby sprawdzić stan platform</p>
+                  <p>Kliknij &quot;Odśwież&quot; aby sprawdzić stan platform</p>
                 </>
               )}
             </div>

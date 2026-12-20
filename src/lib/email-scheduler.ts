@@ -122,27 +122,44 @@ export class EmailScheduler {
       throw new Error('PDF generation failed: SUPABASE_SERVICE_ROLE_KEY is not configured');
     }
 
-    const response = await fetch(pdfUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': serviceRoleAuth
-      },
-      body: JSON.stringify({
-        clientId,
-        dateRange: {
-          start: period.start,
-          end: period.end
-        }
-      })
-    });
+    // Bounded wait: a hung PDF render must not hold the scheduler until the
+    // platform kills the whole function (which would skip every later client).
+    const PDF_TIMEOUT_MS = 110_000;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), PDF_TIMEOUT_MS);
 
-    if (!response.ok) {
-      const details = await response.text().catch(() => '');
-      throw new Error(`PDF generation failed: HTTP ${response.status}${details ? ` - ${details.slice(0, 500)}` : ''}`);
+    let pdfBuffer: Buffer;
+    try {
+      const response = await fetch(pdfUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': serviceRoleAuth
+        },
+        body: JSON.stringify({
+          clientId,
+          dateRange: {
+            start: period.start,
+            end: period.end
+          }
+        }),
+        signal: controller.signal
+      });
+
+      if (!response.ok) {
+        const details = await response.text().catch(() => '');
+        throw new Error(`PDF generation failed: HTTP ${response.status}${details ? ` - ${details.slice(0, 500)}` : ''}`);
+      }
+
+      pdfBuffer = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error(`PDF generation failed: timed out after ${PDF_TIMEOUT_MS / 1000}s`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
-
-    const pdfBuffer = Buffer.from(await response.arrayBuffer());
     if (pdfBuffer.length === 0) {
       throw new Error('PDF generation failed: empty PDF response');
     }
@@ -279,17 +296,8 @@ export class EmailScheduler {
       };
     }
 
-    // 🔍 PRE-FLIGHT CHECK: Verify PDF exists before attempting to send
-    logger.info(`🔍 Pre-flight check: Verifying PDF exists for ${client.name}...`);
-    const existingReport = await this.getGeneratedReport(client.id, period);
-    
-    if (!existingReport || !existingReport.pdf_url) {
-      logger.warn(`⚠️ PDF not found for ${client.name}, will generate during send process`);
-      // Note: The sendProfessionalMonthlyReport method will handle PDF generation
-      // This pre-flight check is just for early detection and logging
-    } else {
-      logger.info(`✅ Pre-flight check passed: PDF exists for ${client.name}`);
-    }
+    // (The old "PDF pre-flight check" queried the generated_reports table, which
+    // does not exist; the PDF is generated during the send itself.)
 
     // Claim the send slot so overlapping scheduler runs see this period as
     // in-progress and skip it.
@@ -600,48 +608,6 @@ export class EmailScheduler {
         });
       }
     }
-  }
-
-  /**
-   * Ensure a report has been generated for the period
-   */
-  private async ensureReportGenerated(client: Client, period: ReportPeriod): Promise<void> {
-    const reportType = client.reporting_frequency === 'monthly' ? 'monthly' : 'weekly';
-    
-    // Check if report already exists
-    const existingReport = await this.getGeneratedReport(client.id, period);
-    if (existingReport && existingReport.status === 'completed') {
-      logger.info(`✅ Report already generated for ${client.name} - ${period.start} to ${period.end}`);
-      return;
-    }
-
-    // Import the automated report generator
-    const { generateReportForPeriod } = await import('./automated-report-generator');
-    
-    // Trigger report generation
-    logger.info(`🚀 Triggering report generation for ${client.name} - ${period.start} to ${period.end}`);
-    await generateReportForPeriod(client.id, reportType, period.start, period.end);
-  }
-
-  /**
-   * Get generated report for a client and period
-   */
-  private async getGeneratedReport(clientId: string, period: ReportPeriod): Promise<any | null> {
-    const { data, error } = await this.supabase
-      .from('generated_reports')
-      .select('*')
-      .eq('client_id', clientId)
-      .eq('period_start', period.start)
-      .eq('period_end', period.end)
-      .order('generated_at', { ascending: false })
-      .maybeSingle();
-
-    if (error) {
-      logger.error('Error fetching generated report:', error);
-      return null;
-    }
-
-    return data;
   }
 
   /**

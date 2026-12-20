@@ -12,6 +12,13 @@ export type MetaSummaryWritePayload = {
   campaigns?: unknown;
   /** Campaign rows returned by Meta insights for the period (0 = API empty). */
   liveApiCampaignCount?: number;
+  /** Totals of the row this write would overwrite (null/undefined = no existing row). */
+  existingTotals?: MetaSummaryTotals | null;
+  /**
+   * True only when the Meta insights call positively succeeded (no error, full
+   * pagination). An all-zero payload may replace a non-zero stored row only then.
+   */
+  apiResponseSucceeded?: boolean;
 };
 
 export type MetaSummaryGuardResult = {
@@ -80,6 +87,21 @@ export function validateMetaCampaignSummaryWrite(
       (c as Record<string, unknown>).campaign_id || (c as Record<string, unknown>).campaignId
     )
   );
+
+  // Never let an all-zero result overwrite a stored row that has real data unless
+  // the API positively answered "nothing for this period".
+  if (
+    !meaningfulTotals &&
+    payload.existingTotals &&
+    hasMeaningfulTotals(payload.existingTotals) &&
+    payload.apiResponseSucceeded !== true
+  ) {
+    return {
+      allowed: false,
+      reason: 'zero_result_would_overwrite_existing_data',
+      markers,
+    };
+  }
 
   if (meaningfulTotals && liveApiEmpty) {
     return {

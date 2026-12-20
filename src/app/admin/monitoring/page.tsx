@@ -652,7 +652,7 @@ export default function AdminMonitoringPage() {
           {!liveTokenHealth && !loadingLiveHealth && (
             <div className="text-center py-12 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border-2 border-dashed border-blue-300">
               <Shield className="w-16 h-16 text-blue-400 mx-auto mb-4" />
-              <p className="text-gray-700 font-medium mb-2">Click "Test All Tokens" to validate Meta API access</p>
+              <p className="text-gray-700 font-medium mb-2">Click &quot;Test All Tokens&quot; to validate Meta API access</p>
               <p className="text-sm text-gray-600">This will test each Meta token with real API calls</p>
               <p className="text-xs text-gray-500 mt-2">Note: This tests META tokens only. Google Ads shown separately.</p>
             </div>

@@ -1,331 +1,170 @@
-import { createMocks } from 'node-mocks-http'
-import { GET as getClients } from '../../app/api/clients/route'
-import { POST as createReport } from '../../app/api/reports/route'
-import { POST as generateReport } from '../../app/api/generate-report/route'
+/**
+ * @jest-environment node
+ *
+ * Admin onboarding → report workflow across routes, against one in-memory
+ * Supabase fake: create a client (POST /api/clients), create a report for it
+ * (POST /api/reports), and the access rules of POST /api/generate-report.
+ *
+ * Client-creation error cases (duplicate user, Meta validation, non-admin) are
+ * covered in api/clients.test.ts.
+ */
 
-// Mock Supabase
-const mockSupabase = {
-  auth: {
-    getUser: jest.fn(),
-    admin: {
-      createUser: jest.fn(),
-      listUsers: jest.fn(),
-      deleteUser: jest.fn(),
-    },
-  },
-  from: jest.fn(() => ({
-    select: jest.fn().mockReturnThis(),
-    insert: jest.fn().mockReturnThis(),
-    update: jest.fn().mockReturnThis(),
-    delete: jest.fn().mockReturnThis(),
-    eq: jest.fn().mockReturnThis(),
-    single: jest.fn(),
-    order: jest.fn().mockReturnThis(),
-    range: jest.fn().mockReturnThis(),
-    or: jest.fn().mockReturnThis(),
-    in: jest.fn().mockReturnThis(),
-  })),
-}
+import { NextRequest } from 'next/server';
+import type { SupabaseFake } from '../__helpers__/supabase-fake';
 
-const mockJwtClient = {
-  auth: {
-    getUser: jest.fn(),
-  },
-}
+jest.mock('@supabase/supabase-js', () => {
+  const { createSupabaseFake } = require('../__helpers__/supabase-fake');
+  const fake = createSupabaseFake();
+  return { createClient: jest.fn(() => fake.client), __fake: fake };
+});
+const db: SupabaseFake = require('@supabase/supabase-js').__fake;
 
-jest.mock('@supabase/supabase-js', () => ({
-  createClient: jest.fn((url, key, options) => {
-    if (options?.global?.headers?.Authorization) {
-      return mockJwtClient
-    }
-    return mockSupabase
-  }),
-}))
-
-// Mock MetaAPIService
-jest.mock('../../lib/meta-api', () => ({
+jest.mock('../../lib/logger', () => ({
+  __esModule: true,
+  default: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
+}));
+jest.mock('../../lib/performance', () => ({ performanceMonitor: { recordAPICall: jest.fn() } }));
+jest.mock('../../lib/google-ads-api', () => ({ GoogleAdsAPIService: jest.fn() }));
+jest.mock('../../lib/meta-api-optimized', () => ({
   MetaAPIService: jest.fn().mockImplementation(() => ({
-    validateAndConvertToken: jest.fn().mockResolvedValue({
-      valid: true,
-      convertedToken: 'converted-token',
-      isLongLived: true,
-      expiresAt: new Date(Date.now() + 86400000),
-    }),
-    validateAdAccount: jest.fn().mockResolvedValue({
-      valid: true,
-      account: { name: 'Test Account' },
-    }),
-    fetchCampaignData: jest.fn().mockResolvedValue({
-      campaigns: [
-        {
-          campaign_id: '123',
-          campaign_name: 'Test Campaign',
-          impressions: 1000,
-          clicks: 50,
-          spend: 100,
-          conversions: 5,
-        },
-      ],
-    }),
+    validateAndConvertToken: jest.fn().mockResolvedValue({ valid: true, convertedToken: 'long-lived', isLongLived: true }),
+    validateAdAccount: jest.fn().mockResolvedValue({ valid: true, account: { name: 'Hotel Ads' } }),
   })),
-}))
+}));
+jest.mock('../../lib/user-credentials', () => ({ generatePassword: jest.fn(() => 'generated-password') }));
+jest.mock('@vercel/functions', () => ({ waitUntil: jest.fn() }));
+jest.mock('@/lib/client-data-initializer', () => ({ initializeClientData: jest.fn().mockResolvedValue(undefined) }));
 
-// Mock user credentials generation
-jest.mock('../../lib/user-credentials', () => ({
-  generatePassword: jest.fn(() => 'generated-password'),
-  generateUsername: jest.fn(() => 'test@example.com'),
-}))
+import { POST as createClientRoute } from '../../app/api/clients/route';
+import { POST as createReport } from '../../app/api/reports/route';
+import { POST as generateReport } from '../../app/api/generate-report/route';
 
-// Mock PDF generation
-jest.mock('puppeteer', () => ({
-  default: {
-    launch: jest.fn().mockResolvedValue({
-      newPage: jest.fn().mockResolvedValue({
-        setContent: jest.fn(),
-        pdf: jest.fn().mockResolvedValue(Buffer.from('fake-pdf')),
-      }),
-      close: jest.fn(),
-    }),
-  },
-}))
+const ADMIN = { id: 'admin-1', email: 'admin@example.com' };
 
-describe('Report Generation Integration', () => {
-  const mockAdminUser = { id: 'admin-1', email: 'admin@example.com' }
-  const mockClient = { id: 'client-1', name: 'Test Client', email: 'client@example.com' }
+function post(path: string, body: unknown, token: string | null = 'admin-token') {
+  return new NextRequest(`http://localhost${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+}
 
-  beforeEach(() => {
-    jest.clearAllMocks()
-    
-    // Setup admin authentication
-    mockSupabase.auth.getUser.mockResolvedValue({
-      data: { user: mockAdminUser },
-      error: null,
-    })
+beforeEach(() => {
+  jest.clearAllMocks();
+  db.reset();
+  global.fetch = jest.fn().mockRejectedValue(new Error('network calls are not allowed in this test'));
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+});
 
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: { role: 'admin' },
-      error: null,
-    })
-  })
+afterEach(() => {
+  jest.restoreAllMocks();
+});
 
-  test('complete report generation workflow', async () => {
-    // Step 1: Create a client
-    const clientData = {
+describe('Report generation workflow', () => {
+  test('admin creates a client and then a report for it', async () => {
+    db.auth.getUser.mockResolvedValue({ data: { user: ADMIN }, error: null });
+    db.auth.admin.listUsers.mockResolvedValue({ data: { users: [] }, error: null });
+    db.auth.admin.createUser.mockResolvedValue({ data: { user: { id: 'client-user-1', email: 'client@example.com' } }, error: null });
+
+    // 1) POST /api/clients
+    const newClient = { id: 'client-1', name: 'Test Client', email: 'client@example.com', admin_id: ADMIN.id };
+    db.queue('profiles',
+      { data: { role: 'admin' }, error: null }, // caller role
+      { data: null, error: null },              // no auto-created profile for the new user
+      { data: null, error: null });             // profile insert
+    db.queue('clients', { data: [], error: null }, { data: newClient, error: null });
+    db.queue('system_settings', { data: { value: '5' }, error: null });
+
+    const createClientResponse = await createClientRoute(post('/api/clients', {
       name: 'Test Client',
       email: 'client@example.com',
       ad_account_id: 'act_123456789',
-      meta_access_token: 'valid-token',
-      company: 'Test Company',
+      meta_access_token: 'short-lived-token',
       reporting_frequency: 'monthly',
-    }
+    }));
+    const createClientResult = await createClientResponse.json();
 
-    mockSupabase.auth.admin.listUsers.mockResolvedValue({
-      data: { users: [] },
-      error: null,
-    })
+    expect(createClientResponse.status).toBe(200);
+    expect(createClientResult.success).toBe(true);
+    expect(createClientResult.client).toEqual(newClient);
 
-    mockSupabase.auth.admin.createUser.mockResolvedValue({
-      data: { user: { id: 'client-1', email: 'client@example.com' } },
-      error: null,
-    })
+    // 2) POST /api/reports for the new client
+    const report = { id: 'report-1', client_id: newClient.id, date_range_start: '2026-11-01', date_range_end: '2026-11-30' };
+    db.queue('profiles', { data: { role: 'admin' }, error: null });
+    db.queue('reports', { data: report, error: null });
 
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: null, // No existing profile
-      error: null,
-    })
+    const createReportResponse = await createReport(post('/api/reports', {
+      clientId: createClientResult.client.id,
+      dateRangeStart: '2026-11-01',
+      dateRangeEnd: '2026-11-30',
+    }));
+    const createReportResult = await createReportResponse.json();
 
-    mockSupabase.from().insert().select().single.mockResolvedValue({
-      data: { id: 'client-1', ...clientData },
-      error: null,
-    })
+    expect(createReportResponse.status).toBe(200);
+    expect(createReportResult).toEqual({ success: true, report });
+    expect(db.callsTo('reports', 'insert')).toEqual([[expect.objectContaining({ client_id: 'client-1' })]]);
+  });
 
-    const { req: createClientReq } = createMocks({
-      method: 'POST',
-      url: '/api/clients',
-      body: clientData,
-      headers: {
-        authorization: 'Bearer admin-token',
-      },
-    })
+  describe('POST /api/generate-report access rules', () => {
+    const body = { clientId: 'client-1', dateRange: { start: '2026-11-01', end: '2026-11-30' } };
 
-    const createClientResponse = await createReport(createClientReq)
-    const createClientResult = await createClientResponse.json()
+    test('rejects unauthenticated requests', async () => {
+      const response = await generateReport(post('/api/generate-report', body, null));
 
-    expect(createClientResponse.status).toBe(200)
-    expect(createClientResult.success).toBe(true)
-    expect(createClientResult.client.id).toBe('client-1')
+      expect(response.status).toBe(401);
+      expect(db.client.from).not.toHaveBeenCalled();
+    });
 
-    // Step 2: Create a report
-    const reportData = {
-      clientId: 'client-1',
-      dateRangeStart: '2024-01-01',
-      dateRangeEnd: '2024-01-31',
-      reportData: {
-        campaigns: [
-          {
-            campaign_id: '123',
-            campaign_name: 'Test Campaign',
-            impressions: 1000,
-            clicks: 50,
-            spend: 100,
-          },
-        ],
-      },
-    }
+    test('rejects a user without an admin/client role', async () => {
+      db.auth.getUser.mockResolvedValue({ data: { user: { id: 'u9', email: 'x@example.com' } }, error: null });
+      db.queue('profiles', { data: { role: 'client' }, error: null }, { data: { role: 'guest' }, error: null });
 
-    mockSupabase.from().insert().select().single.mockResolvedValue({
-      data: { id: 'report-1', client_id: 'client-1', generated_at: '2024-01-01' },
-      error: null,
-    })
+      const response = await generateReport(post('/api/generate-report', body, 'token'));
 
-    mockSupabase.from().insert().mockResolvedValue({
-      error: null,
-    })
+      expect(response.status).toBe(403);
+    });
 
-    const { req: createReportReq } = createMocks({
-      method: 'POST',
-      url: '/api/reports',
-      body: reportData,
-      headers: {
-        authorization: 'Bearer admin-token',
-      },
-    })
+    test('requires clientId for admins', async () => {
+      db.auth.getUser.mockResolvedValue({ data: { user: ADMIN }, error: null });
+      db.queue('profiles', { data: { role: 'admin' }, error: null }, { data: { role: 'admin' }, error: null });
 
-    const createReportResponse = await createReport(createReportReq)
-    const createReportResult = await createReportResponse.json()
+      const response = await generateReport(post('/api/generate-report', { dateRange: body.dateRange }));
 
-    expect(createReportResponse.status).toBe(200)
-    expect(createReportResult.success).toBe(true)
-    expect(createReportResult.report.id).toBe('report-1')
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe('Client ID is required for admin access');
+    });
 
-    // Step 3: Generate PDF report
-    const generateReportData = {
-      clientId: 'client-1',
-      dateRangeStart: '2024-01-01',
-      dateRangeEnd: '2024-01-31',
-    }
+    test('returns 404 for an unknown client', async () => {
+      db.auth.getUser.mockResolvedValue({ data: { user: ADMIN }, error: null });
+      db.queue('profiles', { data: { role: 'admin' }, error: null }, { data: { role: 'admin' }, error: null });
+      db.queue('clients', { data: null, error: { message: 'not found' } });
 
-    // Mock the generate report endpoint
-    const { req: generateReportReq } = createMocks({
-      method: 'POST',
-      url: '/api/generate-report',
-      body: generateReportData,
-      headers: {
-        authorization: 'Bearer admin-token',
-      },
-    })
+      const response = await generateReport(post('/api/generate-report', body));
 
-    // Since we can't easily test the actual PDF generation without complex mocking,
-    // we'll verify that the client and report were created successfully
-    // and that the workflow completed without errors
+      expect(response.status).toBe(404);
+    });
 
-    expect(createClientResult.client.name).toBe('Test Client')
-    expect(createClientResult.client.email).toBe('client@example.com')
-    expect(createReportResult.report.client_id).toBe('client-1')
-  })
+    test('scopes a client user to their own client record (by email)', async () => {
+      db.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1', email: 'client@example.com' } }, error: null });
+      db.queue('profiles', { data: { role: 'client' }, error: null }, { data: { role: 'client' }, error: null });
+      db.queue('clients', { data: null, error: { message: 'not found' } });
 
-  test('handles errors in workflow gracefully', async () => {
-    // Test client creation failure
-    mockSupabase.auth.admin.listUsers.mockResolvedValue({
-      data: { users: [{ email: 'client@example.com' }] },
-      error: null,
-    })
+      const response = await generateReport(post('/api/generate-report', { ...body, clientId: 'someone-elses-client' }, 'token'));
 
-    const clientData = {
-      name: 'Test Client',
-      email: 'client@example.com',
-      ad_account_id: 'act_123456789',
-      meta_access_token: 'valid-token',
-      company: 'Test Company',
-      reporting_frequency: 'monthly',
-    }
+      expect(response.status).toBe(404);
+      expect(db.callsTo('clients', 'eq')).toEqual([['email', 'client@example.com']]);
+    });
 
-    const { req } = createMocks({
-      method: 'POST',
-      url: '/api/clients',
-      body: clientData,
-      headers: {
-        authorization: 'Bearer admin-token',
-      },
-    })
+    test('rejects an invalid date range', async () => {
+      db.auth.getUser.mockResolvedValue({ data: { user: ADMIN }, error: null });
+      db.queue('profiles', { data: { role: 'admin' }, error: null }, { data: { role: 'admin' }, error: null });
+      db.queue('clients', { data: { id: 'client-1', name: 'Hotel', email: 'client@example.com' }, error: null });
 
-    const response = await createReport(req)
-    const result = await response.json()
+      const response = await generateReport(post('/api/generate-report', { clientId: 'client-1', dateRange: { start: '2026-11-30', end: '2026-11-01' } }));
 
-    expect(response.status).toBe(400)
-    expect(result.error).toContain('already exists')
-  })
-
-  test('validates client permissions', async () => {
-    // Test that only admins can create clients
-    mockSupabase.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'client-1', email: 'client@example.com' } },
-      error: null,
-    })
-
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: { role: 'client' },
-      error: null,
-    })
-
-    const clientData = {
-      name: 'Test Client',
-      email: 'newclient@example.com',
-      ad_account_id: 'act_123456789',
-      meta_access_token: 'valid-token',
-      company: 'Test Company',
-      reporting_frequency: 'monthly',
-    }
-
-    const { req } = createMocks({
-      method: 'POST',
-      url: '/api/clients',
-      body: clientData,
-      headers: {
-        authorization: 'Bearer client-token',
-      },
-    })
-
-    const response = await createReport(req)
-    const result = await response.json()
-
-    expect(response.status).toBe(403)
-    expect(result.error).toBe('Access denied')
-  })
-
-  test('validates Meta API integration', async () => {
-    // Test Meta API validation during client creation
-    const { MetaAPIService } = require('../../lib/meta-api')
-    MetaAPIService.mockImplementation(() => ({
-      validateAndConvertToken: jest.fn().mockResolvedValue({
-        valid: false,
-        error: 'Invalid token',
-      }),
-      validateAdAccount: jest.fn(),
-    }))
-
-    const clientData = {
-      name: 'Test Client',
-      email: 'client@example.com',
-      ad_account_id: 'act_123456789',
-      meta_access_token: 'invalid-token',
-      company: 'Test Company',
-      reporting_frequency: 'monthly',
-    }
-
-    const { req } = createMocks({
-      method: 'POST',
-      url: '/api/clients',
-      body: clientData,
-      headers: {
-        authorization: 'Bearer admin-token',
-      },
-    })
-
-    const response = await createReport(req)
-    const result = await response.json()
-
-    expect(response.status).toBe(400)
-    expect(result.error).toContain('Meta API token validation failed')
-  })
-}) 
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe('Invalid date range');
+    });
+  });
+});

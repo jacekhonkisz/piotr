@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import { getCurrentProfile, type AuthState } from '../lib/auth';
+import { clearProfileCache, getCurrentProfile, type AuthState } from '../lib/auth';
 import type { User } from '@supabase/supabase-js';
 import type { Database } from '../lib/database.types';
 
@@ -115,7 +115,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     try {
-      // Clear cache and local state
+      // Clear cache and local state (including the persisted profile_cache)
+      clearProfileCache();
       profileCacheRef.current = {};
       profileRequestQueueRef.current = null;
       if (initializationTimeoutRef.current) {
@@ -342,6 +343,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } else {
         setProfile(null);
+        clearProfileCache(); // Signed out (here or in another tab): drop persisted profile_cache
         profileCacheRef.current = {}; // Clear cache on logout
         profileRequestQueueRef.current = null; // Clear pending requests
         // Reset environment-specific flags on logout

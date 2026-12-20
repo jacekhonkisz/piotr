@@ -56,6 +56,16 @@ export default function GenerateReportModal({
   const [emailSent, setEmailSent] = useState(false);
   const [isExistingReport, setIsExistingReport] = useState(false);
 
+  // Revoke the previous PDF object URL whenever it is replaced, and on unmount,
+  // so generated PDF blobs are not kept alive for the lifetime of the page.
+  useEffect(() => {
+    return () => {
+      if (pdfUrl && pdfUrl.startsWith('blob:') && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(pdfUrl);
+      }
+    };
+  }, [pdfUrl]);
+
   // Generate month options for the last 12 months
 
 
@@ -411,10 +421,7 @@ export default function GenerateReportModal({
   };
 
   const handleClose = () => {
-    // Clean up PDF URL
-    if (pdfUrl) {
-      URL.revokeObjectURL(pdfUrl);
-    }
+    // PDF object URL is revoked by the pdfUrl effect cleanup when it is reset.
     resetModal();
     onClose();
   };

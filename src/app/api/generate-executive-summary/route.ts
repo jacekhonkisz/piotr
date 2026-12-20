@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { ExecutiveSummaryCacheService } from '../../../lib/executive-summary-cache';
 import logger from '../../../lib/logger';
-import { authenticateRequest } from '../../../lib/auth-middleware';
+import { authenticateRequest, canAccessClient } from '../../../lib/auth-middleware';
 import { getClientReportPlatformFlags } from '../../../lib/ads-provider-utils';
 import { cpcBlended, cpcFromStats, ctrPercentBlended, ctrPercentFromStats } from '@/lib/ctr-from-stats';
 
@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // Get client data (no auth check)
+    // Get client data (ownership verified below)
     logger.info('🔍 AI Summary: Querying client data:', { clientId });
     const { data: client, error: clientError } = await supabase
       .from('clients')
@@ -106,6 +106,16 @@ export async function POST(request: NextRequest) {
     if (clientError || !client) {
       logger.error('❌ AI Summary: Client not found:', { clientId, error: clientError });
       return NextResponse.json({ error: 'Client not found' }, { status: 404 });
+    }
+
+    // Access control: clients may only generate summaries for their own data
+    if (!canAccessClient(user, client.email)) {
+      logger.warn('🚫 Access denied - user cannot access this client', {
+        userId: user.id,
+        userRole: user.role,
+        clientId
+      });
+      return NextResponse.json({ error: 'Access denied - you cannot access this client' }, { status: 403 });
     }
     
     logger.info('✅ AI Summary: Client data loaded:', { id: client.id, name: client.name });
@@ -373,11 +383,12 @@ export async function POST(request: NextRequest) {
       
       try {
         // Fetch Meta data
-        const metaResponse = await fetch('/api/fetch-live-data', {
+        const metaResponse = await fetch(`${request.nextUrl.origin}/api/fetch-live-data`, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
-            // No Authorization header (auth disabled)
+            'Content-Type': 'application/json',
+            // Forward the caller's token: these routes require auth + client access.
+            'Authorization': request.headers.get('authorization') || ''
           },
           body: JSON.stringify({
             dateRange,
@@ -387,11 +398,12 @@ export async function POST(request: NextRequest) {
         });
 
         // Fetch Google Ads data
-        const googleResponse = await fetch('/api/fetch-google-ads-live-data', {
+        const googleResponse = await fetch(`${request.nextUrl.origin}/api/fetch-google-ads-live-data`, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
-            // No Authorization header (auth disabled)
+            'Content-Type': 'application/json',
+            // Forward the caller's token: these routes require auth + client access.
+            'Authorization': request.headers.get('authorization') || ''
           },
           body: JSON.stringify({
             dateRange,

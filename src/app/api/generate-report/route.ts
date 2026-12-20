@@ -113,7 +113,9 @@ export async function POST(request: NextRequest) {
     const dataFetchStart = Date.now();
     
     const authToken = request.headers.get('authorization')?.substring(7);
-    const baseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('/rest/v1', '');
+    // Internal calls go to this same deployment (never to the Supabase host),
+    // carrying only the caller's own bearer token.
+    const baseUrl = request.nextUrl.origin;
     
     // Create fetch promises (don't await yet - start both simultaneously)
     // ✅ FIX: Check for EITHER system_user_token OR meta_access_token
@@ -192,6 +194,20 @@ export async function POST(request: NextRequest) {
     const metaError = metaResult.error;
     const googleData = googleResult.data;
     const googleError = googleResult.error;
+
+    // Every platform that was requested failed: report missing data instead of
+    // storing a report full of zeros.
+    const metaRequested = Boolean(hasMetaCredentials);
+    const googleRequested = Boolean(reportFlags.googleEnabled && targetClient.google_ads_enabled && targetClient.google_ads_customer_id);
+    const metaFailed = !metaRequested || Boolean(metaError) || !metaData;
+    const googleFailed = !googleRequested || Boolean(googleError) || !googleData;
+    if ((metaRequested || googleRequested) && metaFailed && googleFailed) {
+      logger.error('❌ Report generation aborted: no platform returned data', { metaError, googleError });
+      return NextResponse.json({
+        error: 'Brak danych z platform reklamowych - raport nie został wygenerowany',
+        details: { meta: metaError, google: googleError }
+      }, { status: 503 });
+    }
     
     // Combine data from both platforms
     const combinedCampaigns = [
@@ -549,44 +565,11 @@ export async function POST(request: NextRequest) {
       .update({ last_report_date: new Date().toISOString() })
       .eq('id', targetClient.id);
 
-    // Generate PDF for the report
-    logger.info('📄 Generating PDF for report...');
-    let pdfUrl: string | null = null;
-    let pdfSize: number | null = null;
-    
-    try {
-      const { generateReportForPeriod } = await import('../../../lib/automated-report-generator');
-      const generatedReport = await generateReportForPeriod(
-        targetClient.id,
-        'monthly',
-        startDate,
-        endDate
-      );
-      
-      pdfUrl = generatedReport.pdf_url;
-      pdfSize = generatedReport.pdf_size_bytes;
-      
-      logger.info('✅ PDF generated and uploaded successfully', {
-        pdfUrl,
-        pdfSize
-      });
-      
-      // Update the report record with PDF info
-      await supabase
-        .from('reports')
-        .update({
-          pdf_url: pdfUrl,
-          pdf_size_bytes: pdfSize
-        })
-        .eq('id', reportRecord.id);
-        
-    } catch (pdfError) {
-      logger.error('⚠️ PDF generation failed (continuing without PDF)', {
-        error: pdfError instanceof Error ? pdfError.message : 'Unknown error'
-      });
-      // Don't fail the whole request if PDF generation fails
-      // The email scheduler will regenerate it when needed
-    }
+    // PDF is not generated here. The old step called automated-report-generator,
+    // which wrote to a generated_reports table that does not exist; PDFs are
+    // produced on demand by /api/generate-pdf (and by the email scheduler).
+    const pdfUrl: string | null = null;
+    const pdfSize: number | null = null;
 
     const responseTime = Date.now() - startTime;
     performanceMonitor.recordAPICall('generate-report', responseTime);

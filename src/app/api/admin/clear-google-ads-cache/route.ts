@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { authenticateRequest } from '../../../../lib/auth-middleware';
+import { authenticateRequest, requireAdmin } from '../../../../lib/auth-middleware';
 import logger from '../../../../lib/logger';
 
 const supabase = createClient(
@@ -12,8 +12,11 @@ export async function POST(request: NextRequest) {
   try {
     // Authenticate request
     const authResult = await authenticateRequest(request);
-    if (!authResult.success) {
+    if (!authResult.success || !authResult.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!requireAdmin(authResult.user)) {
+      return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
     }
 
     const { clientId } = await request.json().catch(() => ({}));

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Copy, Check, Mail, Eye, EyeOff, RefreshCw, Save, Database, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
 
 interface DataStatus {
   status: 'not_started' | 'collecting' | 'ready' | 'failed';
@@ -48,10 +48,6 @@ export default function CredentialsModal({
   const [retriggering, setRetriggering] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
 
   useEffect(() => {
     if (isOpen) {

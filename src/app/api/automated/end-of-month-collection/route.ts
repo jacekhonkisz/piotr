@@ -138,6 +138,7 @@ export async function POST(request: NextRequest) {
       .from('clients')
       .select('id, name, company, email, api_status, meta_access_token, system_user_token, ad_account_id, google_ads_access_token, google_ads_customer_id')
       .order('created_at', { ascending: true })
+      .order('id', { ascending: true }) // tie-breaker: stable batches
       .range(offset, offset + limit - 1);
 
     if (clientError) {
@@ -228,9 +229,10 @@ export async function POST(request: NextRequest) {
 
             const metaService = new MetaAPIService(metaToken);
 
-            // Fetch campaign insights
+            // Fetch campaign insights. Throws MetaApiError on API failure / partial
+            // pagination; the catch below records the client as failed and nothing is written.
             const rawCampaigns = await metaService.getCampaignInsights(
-              client.ad_account_id,
+              client.ad_account_id.startsWith('act_') ? client.ad_account_id.substring(4) : client.ad_account_id,
               startDate,
               endDate
             );
@@ -263,7 +265,9 @@ export async function POST(request: NextRequest) {
               impressions: acc.impressions + (parseInt(campaign.impressions) || 0),
               clicks: acc.clicks + (parseInt(campaign.inline_link_clicks || campaign.clicks) || 0),
               conversions: acc.conversions + (parseInt(campaign.conversions) || 0),
-              reach: acc.reach + (parseInt(campaign.reach) || 0)
+              // Reach is not additive across campaigns (overlapping audiences): max is a
+              // lower bound, replaced by the account-level reach below when the API has it.
+              reach: Math.max(acc.reach, parseInt(campaign.reach) || 0)
             }), { spend: 0, impressions: 0, clicks: 0, conversions: 0, reach: 0 });
 
             // ✅ NEW: Try to get account-level insights first to use API values directly
@@ -279,6 +283,8 @@ export async function POST(request: NextRequest) {
               accountInsights = await metaService.getAccountInsights(adAccountId, startDate, endDate);
               if (accountInsights) {
                 logger.info(`✅ Using account-level insights from API for ${clientName} ${targetMonthStr} CTR/CPC`);
+                const accountReach = parseInt(accountInsights.reach) || 0;
+                if (accountReach > 0) totals.reach = accountReach;
                 averageCtr = parseFloat(accountInsights.inline_link_click_ctr || accountInsights.ctr || 0);
                 averageCpc = parseFloat(accountInsights.cost_per_inline_link_click || accountInsights.cpc || 0);
               } else {

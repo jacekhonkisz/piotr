@@ -1,9 +1,15 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { performanceMonitor } from '../../../lib/performance'
 import logger from '../../../lib/logger'
+import { requireAdminAuth } from '../../../lib/admin-auth'
 
-export async function GET() {
+export const dynamic = 'force-dynamic'
+
+export async function GET(request: NextRequest) {
   try {
+    const guard = await requireAdminAuth(request)
+    if (!guard.authorized) return guard.response
+
     logger.info('Metrics request received')
     
     const metrics = performanceMonitor.getMetrics()

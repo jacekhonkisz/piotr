@@ -1,446 +1,245 @@
 /**
- * Tests for fetch-live-data API endpoint
+ * @jest-environment node
+ *
+ * Tests for the fetch-live-data API endpoint.
  */
 
-import { POST } from '../../app/api/fetch-live-data/route';
 import { NextRequest } from 'next/server';
 
-// Mock dependencies
 jest.mock('../../lib/auth-middleware', () => ({
   authenticateRequest: jest.fn(),
   canAccessClient: jest.fn(),
-  createErrorResponse: jest.fn((error, status) => 
-    new Response(JSON.stringify({ error }), { status })
-  )
+  createErrorResponse: jest.fn(
+    (error: string, status: number) => new Response(JSON.stringify({ error }), { status })
+  ),
 }));
 
-jest.mock('@supabase/supabase-js', () => ({
-  createClient: jest.fn(() => ({
-    from: jest.fn(() => ({
-      select: jest.fn(() => ({
-        eq: jest.fn(() => ({
-          single: jest.fn(),
-          maybeSingle: jest.fn()
-        }))
-      }))
-    })),
-    auth: {
-      getSession: jest.fn()
-    }
-  }))
+// The route creates one Supabase client at import time, so the stub must be a single shared
+// instance. Each test sets `supabaseResults[table]` to the { data, error } a query returns.
+const supabaseResults: Record<string, { data: any; error: any }> = {};
+const supabaseUpserts: Array<{ table: string; row: any }> = [];
+
+jest.mock('@supabase/supabase-js', () => {
+  const resultFor = (table: string) =>
+    Promise.resolve(supabaseResults[table] ?? { data: null, error: null });
+  const query = (table: string): any =>
+    new Proxy(
+      {},
+      {
+        get: (_target, prop) => {
+          if (prop === 'then') {
+            return (resolve: any, reject: any) => resultFor(table).then(resolve, reject);
+          }
+          if (prop === 'single' || prop === 'maybeSingle') return () => resultFor(table);
+          if (prop === 'upsert') {
+            return (row: any) => {
+              supabaseUpserts.push({ table, row });
+              return Promise.resolve({ error: null });
+            };
+          }
+          return () => query(table);
+        },
+      }
+    );
+  return { createClient: jest.fn(() => ({ from: (table: string) => query(table) })) };
+});
+
+jest.mock('../../lib/meta-api-optimized', () => ({
+  MetaAPIService: jest.fn(),
 }));
 
-jest.mock('../../lib/meta-api', () => ({
-  MetaAPIService: jest.fn().mockImplementation(() => ({
-    validateToken: jest.fn(),
-    getTokenInfo: jest.fn(),
-    getCampaignInsights: jest.fn(),
-    getMonthlyCampaignInsights: jest.fn(),
-    getCampaigns: jest.fn(),
-    getAccountInfo: jest.fn(),
-    clearCache: jest.fn()
-  }))
+jest.mock('../../lib/smart-cache-helper', () => ({
+  getSmartCacheData: jest.fn(),
+  getSmartWeekCacheData: jest.fn(),
+  fetchFreshCurrentMonthData: jest.fn(),
+}));
+
+jest.mock('../../lib/client-conversion-mappings-server', () => ({
+  loadClientConversionMappings: jest.fn().mockResolvedValue(null),
 }));
 
 jest.mock('../../lib/logger', () => ({
-  info: jest.fn(),
-  error: jest.fn(),
-  warn: jest.fn(),
-  debug: jest.fn()
+  __esModule: true,
+  default: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
 }));
 
 jest.mock('../../lib/performance', () => ({
-  performanceMonitor: {
-    recordAPICall: jest.fn()
-  }
+  performanceMonitor: { recordAPICall: jest.fn() },
 }));
 
-describe('/api/fetch-live-data', () => {
-  let mockAuthenticateRequest: jest.Mock;
-  let mockCanAccessClient: jest.Mock;
-  let mockSupabase: any;
-  let mockMetaAPIService: any;
+import { POST } from '../../app/api/fetch-live-data/route';
+import { authenticateRequest, canAccessClient } from '../../lib/auth-middleware';
+import { MetaAPIService } from '../../lib/meta-api-optimized';
+import { getSmartCacheData } from '../../lib/smart-cache-helper';
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    
-    mockAuthenticateRequest = require('../../lib/auth-middleware').authenticateRequest;
-    mockCanAccessClient = require('../../lib/auth-middleware').canAccessClient;
-    mockSupabase = require('@supabase/supabase-js').createClient();
-    mockMetaAPIService = require('../../lib/meta-api').MetaAPIService;
+const mockAuthenticateRequest = authenticateRequest as jest.Mock;
+const mockCanAccessClient = canAccessClient as jest.Mock;
+const mockMetaAPIService = MetaAPIService as unknown as jest.Mock;
+const mockGetSmartCacheData = getSmartCacheData as jest.Mock;
+
+const admin = { id: 'user123', email: 'admin@example.com', role: 'admin' };
+const clientRow = {
+  id: 'client123',
+  name: 'Test Hotel',
+  email: 'client@example.com',
+  meta_access_token: 'token123',
+  ad_account_id: 'act_123',
+};
+
+// A custom range in the past: with bypassAllCache the route goes straight to the Meta API.
+const customRange = { start: '2024-01-03', end: '2024-01-17' };
+
+const postRequest = (body: unknown) =>
+  new NextRequest('http://localhost:3000/api/fetch-live-data', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
 
-  it('should return 401 for unauthenticated request', async () => {
-    mockAuthenticateRequest.mockResolvedValue({
-      success: false,
-      error: 'Authentication failed',
-      statusCode: 401
-    });
+const toISODate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ clientId: 'test-client' })
-    });
+describe('/api/fetch-live-data', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    for (const table of Object.keys(supabaseResults)) delete supabaseResults[table];
+    supabaseUpserts.length = 0;
+  });
 
-    const response = await POST(request);
-    
+  it('returns 401 for an unauthenticated request', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ success: false, error: 'Authentication failed', statusCode: 401 });
+
+    const response = await POST(postRequest({ clientId: 'test-client' }));
+
     expect(response.status).toBe(401);
   });
 
-  it('should return 400 for missing client ID', async () => {
-    mockAuthenticateRequest.mockResolvedValue({
-      success: true,
-      user: { id: 'user123', email: 'test@example.com', role: 'admin' }
-    });
+  it('returns 400 when the client ID is missing', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ success: true, user: admin });
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({}) // Missing clientId
-    });
+    const response = await POST(postRequest({}));
 
-    const response = await POST(request);
-    
     expect(response.status).toBe(400);
   });
 
-  it('should return 404 for non-existent client', async () => {
-    mockAuthenticateRequest.mockResolvedValue({
-      success: true,
-      user: { id: 'user123', email: 'test@example.com', role: 'admin' }
-    });
+  it('returns 404 for a client that does not exist', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ success: true, user: admin });
+    supabaseResults.clients = { data: null, error: { message: 'Client not found' } };
 
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: null,
-      error: { message: 'Client not found' }
-    });
+    const response = await POST(postRequest({ clientId: 'non-existent-client' }));
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ clientId: 'non-existent-client' })
-    });
-
-    const response = await POST(request);
-    
     expect(response.status).toBe(404);
   });
 
-  it('should return 403 for unauthorized client access', async () => {
+  it('returns 403 when the user may not access the client', async () => {
     mockAuthenticateRequest.mockResolvedValue({
       success: true,
-      user: { id: 'user123', email: 'client@example.com', role: 'client' }
+      user: { id: 'user123', email: 'client@example.com', role: 'client' },
     });
-
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: { 
-        id: 'client123', 
-        email: 'otherclient@example.com',
-        meta_access_token: 'token123',
-        ad_account_id: 'act_123'
-      },
-      error: null
-    });
-
+    supabaseResults.clients = { data: { ...clientRow, email: 'otherclient@example.com' }, error: null };
     mockCanAccessClient.mockReturnValue(false);
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ clientId: 'client123' })
-    });
+    const response = await POST(postRequest({ clientId: 'client123' }));
 
-    const response = await POST(request);
-    
     expect(response.status).toBe(403);
   });
 
-  it('should handle current month cache hit', async () => {
-    mockAuthenticateRequest.mockResolvedValue({
-      success: true,
-      user: { id: 'user123', email: 'admin@example.com', role: 'admin' }
-    });
-
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: { 
-        id: 'client123', 
-        email: 'client@example.com',
-        meta_access_token: 'token123',
-        ad_account_id: 'act_123'
-      },
-      error: null
-    });
-
+  it('serves the current month from the smart cache', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ success: true, user: admin });
+    supabaseResults.clients = { data: clientRow, error: null };
     mockCanAccessClient.mockReturnValue(true);
 
-    // Mock current month cache hit
+    const cached = {
+      campaigns: [],
+      stats: { totalSpend: 1000, totalImpressions: 10000, totalClicks: 100, totalConversions: 10, averageCtr: 1, averageCpc: 10 },
+      conversionMetrics: { click_to_call: 5, ad_calls: 0, email_contacts: 3, booking_step_1: 8, reservations: 2, reservation_value: 500 },
+      fromCache: true,
+    };
+    mockGetSmartCacheData.mockResolvedValue({ success: true, data: cached, source: 'cache' });
+
     const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth() + 1;
-    const startDate = `${currentYear}-${String(currentMonth).padStart(2, '0')}-01`;
-    const endDate = `${currentYear}-${String(currentMonth).padStart(2, '0')}-31`;
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
 
-    mockSupabase.from.mockImplementation((table: string) => {
-      if (table === 'current_month_cache') {
-        return {
-          select: () => ({
-            eq: () => ({
-              eq: () => ({
-                maybeSingle: () => Promise.resolve({
-                  data: {
-                    cache_data: {
-                      campaigns: [],
-                      stats: {
-                        totalSpend: 1000,
-                        totalImpressions: 10000,
-                        totalClicks: 100,
-                        totalConversions: 10,
-                        averageCtr: 1.0,
-                        averageCpc: 10.0
-                      },
-                      conversionMetrics: {
-                        click_to_call: 5,
-                        email_contacts: 3,
-                        booking_step_1: 8,
-                        reservations: 2,
-                        reservation_value: 500,
-                        roas: 0.5,
-                        cost_per_reservation: 500,
-                        booking_step_2: 1
-                      }
-                    },
-                    last_updated: new Date().toISOString()
-                  },
-                  error: null
-                })
-              })
-            })
-          })
-        };
-      }
-      return {
-        select: () => ({
-          eq: () => ({
-            single: () => Promise.resolve({
-              data: { 
-                id: 'client123', 
-                email: 'client@example.com',
-                meta_access_token: 'token123',
-                ad_account_id: 'act_123'
-              },
-              error: null
-            })
-          })
-        })
-      };
-    });
+    const response = await POST(
+      postRequest({ clientId: 'client123', dateRange: { start: toISODate(monthStart), end: toISODate(monthEnd) } })
+    );
+    const body = await response.json();
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ 
-        clientId: 'client123',
-        dateRange: { start: startDate, end: endDate }
-      })
-    });
-
-    const response = await POST(request);
-    const data = await response.json();
-    
     expect(response.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.debug.source).toContain('cache');
+    expect(body.success).toBe(true);
+    expect(mockGetSmartCacheData).toHaveBeenCalledWith('client123', false, 'meta');
+    expect(body.debug.source).toContain('cache');
+    expect(body.data.stats.totalSpend).toBe(1000);
   });
 
-  it('should handle Meta API validation failure', async () => {
-    mockAuthenticateRequest.mockResolvedValue({
-      success: true,
-      user: { id: 'user123', email: 'admin@example.com', role: 'admin' }
-    });
-
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: { 
-        id: 'client123', 
-        email: 'client@example.com',
-        meta_access_token: 'invalid_token',
-        ad_account_id: 'act_123'
-      },
-      error: null
-    });
-
+  it('returns 400 when the Meta token is invalid', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ success: true, user: admin });
+    supabaseResults.clients = { data: { ...clientRow, meta_access_token: 'invalid_token' }, error: null };
     mockCanAccessClient.mockReturnValue(true);
-
-    // Mock no cache (force Meta API call)
-    mockSupabase.from.mockImplementation((table: string) => {
-      if (table === 'current_month_cache') {
-        return {
-          select: () => ({
-            eq: () => ({
-              eq: () => ({
-                maybeSingle: () => Promise.resolve({ data: null, error: null })
-              })
-            })
-          })
-        };
-      }
-      return {
-        select: () => ({
-          eq: () => ({
-            single: () => Promise.resolve({
-              data: { 
-                id: 'client123', 
-                email: 'client@example.com',
-                meta_access_token: 'invalid_token',
-                ad_account_id: 'act_123'
-              },
-              error: null
-            })
-          })
-        })
-      };
-    });
-
-    // Mock Meta API service with invalid token
-    const mockMetaInstance = {
+    mockMetaAPIService.mockImplementation(() => ({
       validateToken: jest.fn().mockResolvedValue({ valid: false, error: 'Invalid token' }),
-      clearCache: jest.fn()
-    };
-    mockMetaAPIService.mockImplementation(() => mockMetaInstance);
+      getTokenInfo: jest.fn().mockResolvedValue({ success: false }),
+      clearCache: jest.fn(),
+    }));
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ 
-        clientId: 'client123',
-        dateRange: { start: '2024-01-01', end: '2024-01-31' },
-        forceFresh: true // Force Meta API call
-      })
-    });
+    const response = await POST(
+      postRequest({ clientId: 'client123', dateRange: customRange, forceFresh: true, bypassAllCache: true })
+    );
+    const body = await response.json();
 
-    const response = await POST(request);
-    
     expect(response.status).toBe(400);
-    const data = await response.json();
-    expect(data.error).toBe('Invalid Meta Ads token');
+    expect(body.error).toBe('Invalid Meta Ads token');
   });
 
-  it('should successfully fetch live data with valid token', async () => {
-    mockAuthenticateRequest.mockResolvedValue({
-      success: true,
-      user: { id: 'user123', email: 'admin@example.com', role: 'admin' }
-    });
-
-    mockSupabase.from().select().eq().single.mockResolvedValue({
-      data: { 
-        id: 'client123', 
-        email: 'client@example.com',
-        meta_access_token: 'valid_token',
-        ad_account_id: 'act_123'
-      },
-      error: null
-    });
-
+  it('fetches live data with a valid token', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ success: true, user: admin });
+    supabaseResults.clients = { data: clientRow, error: null };
     mockCanAccessClient.mockReturnValue(true);
 
-    // Mock no cache (force Meta API call)
-    mockSupabase.from.mockImplementation((table: string) => {
-      if (table === 'current_month_cache') {
-        return {
-          select: () => ({
-            eq: () => ({
-              eq: () => ({
-                maybeSingle: () => Promise.resolve({ data: null, error: null })
-              })
-            })
-          }),
-          upsert: jest.fn().mockResolvedValue({ error: null })
-        };
-      }
-      return {
-        select: () => ({
-          eq: () => ({
-            single: () => Promise.resolve({
-              data: { 
-                id: 'client123', 
-                email: 'client@example.com',
-                meta_access_token: 'valid_token',
-                ad_account_id: 'act_123'
-              },
-              error: null
-            })
-          })
-        })
-      };
-    });
-
-    mockSupabase.auth.getSession.mockResolvedValue({
-      data: { session: { access_token: 'session_token' } },
-      error: null
-    });
-
-    // Mock Meta API service with valid responses
-    const mockMetaInstance = {
+    const insights = [
+      {
+        campaign_id: 'camp123',
+        campaign_name: 'Test Campaign',
+        spend: '100',
+        impressions: '1000',
+        clicks: '10',
+        inline_link_clicks: '10',
+        ctr: '1.0',
+        cpc: '10.0',
+      },
+    ];
+    mockMetaAPIService.mockImplementation(() => ({
       validateToken: jest.fn().mockResolvedValue({ valid: true }),
-      getTokenInfo: jest.fn().mockResolvedValue({ 
-        success: true, 
-        info: { scopes: ['ads_read'] },
-        isLongLived: true 
-      }),
-      getCampaignInsights: jest.fn().mockResolvedValue([
-        {
-          campaign_id: 'camp123',
-          campaign_name: 'Test Campaign',
-          spend: 100,
-          impressions: 1000,
-          clicks: 10,
-          conversions: 1,
-          ctr: 1.0,
-          cpc: 10.0,
-          click_to_call: 1,
-          email_contacts: 0,
-          booking_step_1: 1,
-          reservations: 1,
-          reservation_value: 100,
-          booking_step_2: 0,
-          booking_step_3: 0
-        }
-      ]),
-      getAccountInfo: jest.fn().mockResolvedValue({
-        currency: 'USD',
-        timezone_name: 'America/New_York',
-        account_status: 'ACTIVE'
-      }),
-      clearCache: jest.fn()
-    };
-    mockMetaAPIService.mockImplementation(() => mockMetaInstance);
+      getTokenInfo: jest.fn().mockResolvedValue({ success: true, info: { scopes: ['ads_read'] }, isLongLived: true }),
+      getCampaignInsights: jest.fn().mockResolvedValue(insights),
+      getMonthlyCampaignInsights: jest.fn().mockResolvedValue(insights),
+      getCampaigns: jest.fn().mockResolvedValue([]),
+      getAccountInfo: jest.fn().mockResolvedValue({ currency: 'PLN', timezone_name: 'Europe/Warsaw', account_status: 1 }),
+      clearCache: jest.fn(),
+    }));
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ 
-        clientId: 'client123',
-        dateRange: { start: '2024-01-01', end: '2024-01-31' },
-        forceFresh: true
-      })
-    });
+    const response = await POST(
+      postRequest({ clientId: 'client123', dateRange: customRange, forceFresh: true, bypassAllCache: true })
+    );
+    const body = await response.json();
 
-    const response = await POST(request);
-    const data = await response.json();
-    
     expect(response.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.data.campaigns).toHaveLength(1);
-    expect(data.data.stats.totalSpend).toBe(100);
-    expect(data.debug.tokenValid).toBe(true);
+    expect(body.success).toBe(true);
+    expect(body.data.campaigns).toHaveLength(1);
+    expect(body.data.stats.totalSpend).toBe(100);
+    expect(body.debug.tokenValid).toBe(true);
+    // A past range is never written to the current-month cache.
+    expect(supabaseUpserts.filter((u) => u.table === 'current_month_cache')).toHaveLength(0);
   });
 
-  it('should handle internal server errors gracefully', async () => {
+  it('returns 500 when an unexpected error is thrown', async () => {
     mockAuthenticateRequest.mockRejectedValue(new Error('Database connection failed'));
 
-    const request = new NextRequest('http://localhost:3000/api/fetch-live-data', {
-      method: 'POST',
-      body: JSON.stringify({ clientId: 'client123' })
-    });
+    const response = await POST(postRequest({ clientId: 'client123' }));
+    const body = await response.json();
 
-    const response = await POST(request);
-    
     expect(response.status).toBe(500);
-    const data = await response.json();
-    expect(data.error).toBe('Internal server error');
+    expect(body.error).toBe('Internal server error');
   });
 });
-

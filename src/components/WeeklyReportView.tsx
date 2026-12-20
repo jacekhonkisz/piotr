@@ -384,21 +384,22 @@ export const MetricCard = ({
 
 
 
+const SOCIAL_NOT_CONFIGURED_MESSAGE = 'Dane social media nie są skonfigurowane dla tego klienta';
+
+/** Social metric for display: null (not fetched) is "—" (brak danych), never 0. */
+const formatSocialMetric = (value: number | null | undefined): string =>
+  typeof value === 'number' ? value.toLocaleString('pl-PL') : '—';
+
 export default function WeeklyReportView({ reports, viewType = 'weekly', clientData, platform = 'meta', isLoading = false }: WeeklyReportViewProps) {
-  console.log('🚨 YOY DEBUG - WeeklyReportView component rendered at:', new Date().toISOString());
-  console.log('🚨 YOY DEBUG - Component props:', { 
-    hasReports: !!reports, 
-    reportCount: Object.keys(reports || {}).length,
-    viewType, 
-    hasClientData: !!clientData,
-    platform 
-  });
   
+  // null metric = could not be fetched (shown as "—", never as 0);
+  // notConfigured = client has no Facebook Page configured.
   const [socialInsights, setSocialInsights] = useState<{
-    facebookNewFollowers: number | string;
-    instagramFollowers: number;
-    instagramReach: number;
-    instagramProfileViews: number;
+    facebookNewFollowers: number | null;
+    instagramFollowers: number | null;
+    instagramReach: number | null;
+    instagramProfileViews: number | null;
+    notConfigured?: boolean;
   } | null>(null);
   
   // DEBUG: Track state changes
@@ -445,19 +446,17 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         const reportIds = Object.keys(reports);
         if (reportIds.length === 0) {
           if (mounted) {
-            setSocialInsights({
-              facebookNewFollowers: 0,
-              instagramFollowers: 0,
-              instagramReach: 0,
-              instagramProfileViews: 0
-            });
+            setSocialInsights(null);
             setSocialLoading(false);
           }
           return;
         }
 
-        const firstReportId = reportIds[0];
-        const dateRange = firstReportId;
+        const firstReportForSocial = reports[reportIds[0]!];
+        const dateRange = {
+          start: firstReportForSocial?.date_range_start,
+          end: firstReportForSocial?.date_range_end
+        };
 
         const requestBody = {
           clientId: effectiveClientId,
@@ -506,41 +505,49 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
         }
 
         const data = await response.json();
+        const numberOrNull = (value: unknown) => (typeof value === 'number' ? value : null);
 
-        if (data.success && data.data?.metrics) {
+        if (data.notConfigured) {
+          // No Facebook Page set for this client: say so instead of showing zeros.
+          if (mounted) {
+            setSocialInsights({
+              facebookNewFollowers: null,
+              instagramFollowers: null,
+              instagramReach: null,
+              instagramProfileViews: null,
+              notConfigured: true
+            });
+            setSocialError(null);
+            setSocialLoading(false);
+          }
+        } else if (data.success && data.data?.metrics) {
           const facebook = data.data.metrics.facebook || {};
           const instagram = data.data.metrics.instagram || {};
 
+          // A metric that could not be fetched stays null ("brak danych"), never 0.
           const socialInsightsData = {
-            facebookNewFollowers: typeof facebook.page_fan_adds === 'number' ? facebook.page_fan_adds : 0,
-            instagramFollowers: typeof instagram.follower_count === 'number' ? instagram.follower_count : 0,
-            instagramReach: typeof instagram.reach === 'number' ? instagram.reach : 0,
-            instagramProfileViews: typeof instagram.profile_views === 'number' ? instagram.profile_views : 0
+            facebookNewFollowers: numberOrNull(facebook.page_fan_adds),
+            instagramFollowers: numberOrNull(instagram.follower_count),
+            instagramReach: numberOrNull(instagram.reach),
+            instagramProfileViews: numberOrNull(instagram.profile_views)
           };
 
           if (mounted) {
             setSocialInsights(socialInsightsData);
+            setSocialError(null);
             setSocialLoading(false);
           }
         } else {
           if (mounted) {
-            setSocialInsights({
-              facebookNewFollowers: 0,
-              instagramFollowers: 0,
-              instagramReach: 0,
-              instagramProfileViews: 0
-            });
+            setSocialInsights(null);
+            setSocialError(data.error || `HTTP ${response.status}`);
             setSocialLoading(false);
           }
         }
       } catch (error: any) {
         if (mounted) {
-          setSocialInsights({
-            facebookNewFollowers: 0,
-            instagramFollowers: 0,
-            instagramReach: 0,
-            instagramProfileViews: 0
-          });
+          setSocialInsights(null);
+          setSocialError(error?.message || 'Nie udało się pobrać danych social media');
           setSocialLoading(false);
         }
       }
@@ -562,14 +569,6 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
   const getReasonableYoYDateRange = () => {
     // Use the first report's date range (the actual period being viewed)
     if (firstReport && firstReport.date_range_start && firstReport.date_range_end) {
-  console.log('🔍 Using actual report date range for YoY comparison:', {
-    start: firstReport.date_range_start,
-    end: firstReport.date_range_end,
-    reportId: firstReport.id,
-    viewType: viewType,
-    note: 'This will be compared with same period from previous year'
-  });
-  console.log('🚨 YOY DEBUG - Date range function called at:', new Date().toISOString());
       
       return {
         start: firstReport.date_range_start,
@@ -590,11 +589,6 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
       const endOfWeek = new Date(startOfWeek);
       endOfWeek.setDate(startOfWeek.getDate() + 6); // Sunday
       
-      console.log('🔍 Fallback to current week for YoY comparison:', {
-        start: startOfWeek.toISOString().split('T')[0],
-        end: endOfWeek.toISOString().split('T')[0],
-        viewType: 'weekly'
-      });
       
       return {
         start: startOfWeek.toISOString().split('T')[0] || '',
@@ -607,11 +601,6 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
       const monthStart = new Date(currentYear, currentMonth, 1);
       const monthEnd = new Date(currentYear, currentMonth + 1, 0);
       
-      console.log('🔍 Fallback to current month for YoY comparison:', {
-        start: monthStart.toISOString().split('T')[0],
-        end: monthEnd.toISOString().split('T')[0],
-        viewType: 'monthly'
-      });
       
       return {
         start: monthStart.toISOString().split('T')[0] || '',
@@ -624,16 +613,6 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
   
   // Year-over-year comparison configuration
 
-  // Debug logging for YoY hook parameters
-  console.log('🔍 YoY Hook Debug - Parameters:', {
-    clientId: clientData?.id || 'MISSING',
-    clientIdLength: (clientData?.id || '').length,
-    dateRange: yoyDateRange,
-    enabled: true,
-    platform: platform,
-    hasClientData: !!clientData,
-    clientDataKeys: clientData ? Object.keys(clientData) : []
-  });
 
   // 🔧 FIX: Use existing report data for year-over-year comparison instead of fetching fresh data
   // This prevents the issue where the API returns 0 values while the dashboard shows real data
@@ -646,16 +625,6 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
     platform: platform,
   });
   
-  // 🔍 DEBUG: Log YoY hook data
-  console.log('🔍 YoY Hook Debug - Full Data:', {
-    yoyData,
-    yoyLoading,
-    yoyError,
-    hasData: !!yoyData,
-    clientId: clientData?.id,
-    dateRange: yoyDateRange,
-    platform
-  });
   
   // 🔧 FIX: Calculate year-over-year comparison from existing report data
   const calculateLocalYoYComparison = () => {
@@ -730,19 +699,6 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
   // Only use API data for comparisons — no local fallback to avoid stale/wrong comparisons
   const effectiveYoYData = yoyData;
   
-  // Debug logging for YoY hook results
-  console.log('🔍 YoY Hook Debug - Results:', {
-    hasData: !!yoyData,
-    loading: yoyLoading,
-    error: yoyError,
-    dataKeys: yoyData ? Object.keys(yoyData) : [],
-    currentSpend: yoyData?.current?.spend || 0,
-    previousSpend: yoyData?.previous?.spend || 0,
-    effectiveYoYData: effectiveYoYData,
-    enabled: true, // Hook is enabled and working
-    reportIds: reportIds,
-    reportsKeys: Object.keys(reports)
-  });
   
   // 🔧 PROGRESSIVE LOADING: Show content immediately, even with empty data
   // The MetricCards will show 0s while loading
@@ -1285,7 +1241,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                   title="Nowi obserwujący na Facebooku"
                   value={(() => {
                     // CRITICAL: Debug the exact value being displayed
-                    const displayValue = socialLoading ? "Ładowanie..." : (socialInsights?.facebookNewFollowers?.toString() || "0");
+                    const displayValue = socialLoading ? "Ładowanie..." : formatSocialMetric(socialInsights?.facebookNewFollowers);
                     return displayValue;
                   })()}
                   subtitle="Meta ograniczyła dostęp do danych"
@@ -1294,7 +1250,7 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
                 
                 <MetricCard
                   title="Zasięg na Instagramie"
-                  value={socialLoading ? "Ładowanie..." : (socialInsights?.instagramReach || 0).toString()}
+                  value={socialLoading ? "Ładowanie..." : formatSocialMetric(socialInsights?.instagramReach)}
                   subtitle="Użytkownicy którzy widzieli treści"
                   tooltip="Rzeczywiste dane o zasięgu postów na Instagramie w wybranym okresie"
                 />
@@ -1303,7 +1259,11 @@ export default function WeeklyReportView({ reports, viewType = 'weekly', clientD
 
               {/* Social Insights Status Display - Temporarily Hidden */}
               {/*
-              {socialError ? (
+              {socialInsights?.notConfigured ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-6">
+                  <p className="text-slate-600 text-sm">{SOCIAL_NOT_CONFIGURED_MESSAGE}</p>
+                </div>
+              ) : socialError ? (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-2">

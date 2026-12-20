@@ -1,4 +1,11 @@
-// Mock Supabase before importing auth functions
+// Mock Supabase before importing auth functions.
+// One stable query chain so tests can program the profile lookup result.
+const mockSingle = jest.fn()
+const mockQuery: any = {
+  select: jest.fn(() => mockQuery),
+  eq: jest.fn(() => mockQuery),
+  single: mockSingle,
+}
 const mockSupabase = {
   auth: {
     signInWithPassword: jest.fn(),
@@ -7,11 +14,7 @@ const mockSupabase = {
     getUser: jest.fn(),
     getSession: jest.fn(),
   },
-  from: jest.fn(() => ({
-    select: jest.fn().mockReturnThis(),
-    eq: jest.fn().mockReturnThis(),
-    single: jest.fn(),
-  })),
+  from: jest.fn(() => mockQuery),
 }
 
 jest.mock('@supabase/supabase-js', () => ({
@@ -24,8 +27,11 @@ jest.mock('../../lib/supabase', () => ({
 }))
 
 describe('Auth Functions', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks()
+    // lib/auth keeps a module-level profile cache; start every test cold.
+    const { clearProfileCache } = await import('../../lib/auth')
+    clearProfileCache()
   })
 
   test('signIn should call supabase auth.signInWithPassword', async () => {
@@ -55,9 +61,10 @@ describe('Auth Functions', () => {
 
     const { signIn } = await import('../../lib/auth')
     
-    await expect(signIn('test@example.com', 'wrongpassword')).rejects.toThrow(
-      'Invalid email or password. Please check your credentials and try again.'
-    )
+    // The Supabase error is rethrown as-is; the login page maps it to a message.
+    await expect(signIn('test@example.com', 'wrongpassword')).rejects.toEqual({
+      message: 'Invalid login credentials',
+    })
   })
 
   test('signUp should call supabase auth.signUp', async () => {
@@ -74,12 +81,6 @@ describe('Auth Functions', () => {
     expect(mockSupabase.auth.signUp).toHaveBeenCalledWith({
       email: 'new@example.com',
       password: 'password123',
-      options: {
-        data: {
-          full_name: 'John Doe',
-          role: 'client',
-        },
-      },
     })
     expect(result.data?.user).toEqual(mockUser)
   })
@@ -105,7 +106,7 @@ describe('Auth Functions', () => {
       error: null,
     })
     
-    mockSupabase.from().select().eq().single.mockResolvedValue({
+    mockSingle.mockResolvedValue({
       data: mockProfile,
       error: null,
     })
@@ -126,7 +127,7 @@ describe('Auth Functions', () => {
       error: null,
     })
     
-    mockSupabase.from().select().eq().single.mockResolvedValue({
+    mockSingle.mockResolvedValue({
       data: mockProfile,
       error: null,
     })

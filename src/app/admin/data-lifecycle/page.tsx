@@ -1,6 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { supabase } from '../../../lib/supabase';
+
+// Admin APIs require the user's session token.
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {};
+}
 
 interface LifecycleStatus {
   currentMonthCacheEntries: number;
@@ -28,7 +35,9 @@ export default function DataLifecyclePage() {
   const fetchStatus = async () => {
     try {
       setLoading(true);
-      const response = await fetch('/api/data-lifecycle-status');
+      const response = await fetch('/api/data-lifecycle-status', {
+        headers: await getAuthHeaders()
+      });
       
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -67,7 +76,8 @@ export default function DataLifecyclePage() {
       setOperations(prev => ({ ...prev, [operationNames[operation]]: true }));
       
       const response = await fetch(endpoints[operation], {
-        method: 'POST'
+        method: 'POST',
+        headers: await getAuthHeaders()
       });
       
       if (!response.ok) {

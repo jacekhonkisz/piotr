@@ -313,7 +313,8 @@ export class BackgroundDataCollector {
         logger.info(`📅 Collecting ${monthData.year}-${monthData.month.toString().padStart(2, '0')} for ${client.name}`);
 
         // ✅ FIX: Use getCampaignInsights() for campaign-level data (not getPlacementPerformance!)
-        // @ts-ignore - processedAdAccountId is guaranteed to be string after null check
+        // Throws MetaApiError on API failure / incomplete pagination; the catch below
+        // then skips this month so the stored summary row is left untouched.
         let rawCampaignInsights = await metaService.getCampaignInsights(
           processedAdAccountId,
           monthData.startDate,
@@ -374,6 +375,8 @@ export class BackgroundDataCollector {
           metaTables,
           activeCampaignCount,
           liveApiCampaignCount: campaignInsights.length,
+          // Reaching this line means getCampaignInsights succeeded (it throws on error).
+          apiResponseSucceeded: true,
         });
 
         logger.info(`✅ Stored monthly summary for ${client.name} ${monthData.year}-${monthData.month}`);
@@ -382,7 +385,8 @@ export class BackgroundDataCollector {
         await this.delay(100);
 
       } catch (error) {
-        logger.error(`❌ Failed to collect ${monthData.year}-${monthData.month} for ${client.name}:`, error);
+        // Meta API error: do NOT write the summary row (keeps any existing good data).
+        logger.error(`❌ Failed to collect ${monthData.year}-${monthData.month} for ${client.name} - summary row NOT written:`, error);
       }
     }
   }
@@ -763,6 +767,8 @@ export class BackgroundDataCollector {
           activeCampaignCount,
           isCurrentWeek: weekData.isCurrent,
           liveApiCampaignCount: campaignInsights.length,
+          // Reaching this line means getCampaignInsights succeeded (it throws on error).
+          apiResponseSucceeded: true,
         }, 'meta'); // ✅ Explicitly specify Meta platform
 
         logger.info(`✅ Stored ${weekType} weekly summary for ${client.name} week ${weekData.weekNumber}`);
@@ -771,7 +777,8 @@ export class BackgroundDataCollector {
         await this.delay(100); // 100ms between weeks
 
       } catch (error) {
-        logger.error(`❌ Failed to collect week ${weekIndex + 1} (${weekData.startDate}) for ${client.name}:`, error);
+        // Meta API error: do NOT write the summary row (keeps any existing good data).
+        logger.error(`❌ Failed to collect week ${weekIndex + 1} (${weekData.startDate}) for ${client.name} - summary row NOT written:`, error);
       }
     }
 
@@ -1081,6 +1088,8 @@ export class BackgroundDataCollector {
       },
       campaigns: data.campaigns,
       liveApiCampaignCount: data.liveApiCampaignCount,
+      existingTotals: await this.getExistingSummaryTotals(clientId, 'monthly', data.summary_date, 'meta'),
+      apiResponseSucceeded: data.apiResponseSucceeded === true,
     });
 
     if (!guard.allowed) {
@@ -1131,6 +1140,7 @@ export class BackgroundDataCollector {
           .from('daily_kpi_data')
           .select('*')
           .eq('client_id', clientId)
+          .eq('data_source', 'meta_api') // Meta monthly summary: Meta rows only
           .gte('date', monthStart)
           .lte('date', monthEnd);
         
@@ -1487,6 +1497,8 @@ export class BackgroundDataCollector {
         },
         campaigns: data.campaigns,
         liveApiCampaignCount: data.liveApiCampaignCount ?? campaigns.length,
+        existingTotals: await this.getExistingSummaryTotals(clientId, 'weekly', data.summary_date, 'meta'),
+        apiResponseSucceeded: data.apiResponseSucceeded === true,
       });
       if (!guard.allowed) {
         logBlockedMetaSummaryWrite('background_weekly', clientId, data.summary_date, guard);
@@ -1523,6 +1535,38 @@ export class BackgroundDataCollector {
 
     const weekType = data.isCurrentWeek ? 'CURRENT WEEK' : 'COMPLETED WEEK';
     logger.info(`💾 Stored ${weekType} summary with conversion metrics from Meta API: ${conversionTotals.reservations} reservations, ${conversionTotals.reservation_value} value`);
+  }
+
+  /**
+   * Totals of the campaign_summaries row a write would overwrite (null when none).
+   * Fed to the summary guard so an all-zero result can't silently replace real data.
+   */
+  private async getExistingSummaryTotals(
+    clientId: string,
+    summaryType: 'monthly' | 'weekly',
+    summaryDate: string,
+    platform: 'meta' | 'google'
+  ): Promise<{ spend: number; impressions: number; clicks: number } | null> {
+    const { data, error } = await supabase
+      .from('campaign_summaries')
+      .select('total_spend, total_impressions, total_clicks')
+      .eq('client_id', clientId)
+      .eq('summary_type', summaryType)
+      .eq('summary_date', summaryDate)
+      .eq('platform', platform)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      logger.warn(`⚠️ Could not read existing ${summaryType} summary for ${clientId} ${summaryDate}:`, error);
+      return null;
+    }
+    if (!data) return null;
+    return {
+      spend: Number(data.total_spend) || 0,
+      impressions: Number(data.total_impressions) || 0,
+      clicks: Number(data.total_clicks) || 0,
+    };
   }
 
   /**

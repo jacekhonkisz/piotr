@@ -89,16 +89,19 @@ async function tryStoredSummary(req: UnifiedReportRequest, clientName: string): 
 
 async function tryDailyKpi(req: UnifiedReportRequest, clientName: string): Promise<ReportPayload | null> {
   if (!supabaseAdmin) return null;
-  const { data } = await supabaseAdmin
+  // daily_kpi_data has no `platform` column; the platform lives in data_source.
+  const { data, error } = await supabaseAdmin
     .from('daily_kpi_data')
     .select('*')
     .eq('client_id', req.clientId)
+    .eq('data_source', req.platform === 'google' ? 'google_ads_api' : 'meta_api')
     .gte('date', req.dateRange.start)
     .lte('date', req.dateRange.end);
-  if (!data || data.length === 0) return null;
-  const filtered = req.platform === 'meta'
-    ? data.filter((row: any) => !row.platform || row.platform === 'meta')
-    : data.filter((row: any) => row.platform === 'google');
+  if (error) {
+    logger.error('daily_kpi_data query failed', { clientId: req.clientId, error: error.message });
+    return null;
+  }
+  const filtered = data || [];
   if (!filtered.length) return null;
   if (isPeriodComplete(req.dateRange.end) && !coversEveryDay(filtered, req.dateRange.start, req.dateRange.end)) {
     return null;

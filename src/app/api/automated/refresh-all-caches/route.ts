@@ -180,7 +180,12 @@ export async function POST(request: NextRequest) {
       const perType: Record<string, string> = {};
       for (const type of item.staleTypes) {
         try {
-          await REFRESHERS[type](item.client.id);
+          const outcome = await REFRESHERS[type](item.client.id);
+          // Google helpers (and the weekly helper for non-current weeks) report
+          // failure as { success: false } instead of throwing: count it as failed.
+          if (outcome && typeof outcome === 'object' && (outcome as any).success === false) {
+            throw new Error((outcome as any).error || 'refresh returned success: false');
+          }
           perType[type] = 'refreshed';
           refreshedTypes++;
         } catch (e) {

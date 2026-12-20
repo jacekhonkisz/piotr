@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { ChevronDown, Building, Users } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../lib/database.types';
+import { CLIENT_PUBLIC_COLUMNS } from '../lib/ads-provider-utils';
 
 type Client = Database['public']['Tables']['clients']['Row'];
 
@@ -37,7 +38,7 @@ export default function ClientSelector({ currentClient, onClientChange, userRole
 
       const { data: clients, error } = await supabase
         .from('clients')
-        .select('*')
+        .select(CLIENT_PUBLIC_COLUMNS)
         .order('name');
 
       if (error) {
@@ -45,7 +46,7 @@ export default function ClientSelector({ currentClient, onClientChange, userRole
         return;
       }
 
-      setClients(clients || []);
+      setClients((clients as unknown as Client[] | null) || []);
     } catch (error) {
       console.error('Error loading clients:', error);
     } finally {

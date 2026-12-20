@@ -1,8 +1,17 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { AuthProvider, useAuth } from '../../components/AuthProvider'
-import { signIn, signUp, signOut, getCurrentProfile, isCurrentUserAdmin } from '../../lib/auth'
+/**
+ * lib/auth (sign in/up/out, cached profile lookup) and its use by AuthProvider,
+ * against a mocked Supabase browser client.
+ */
 
-// Mock the supabase client
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+
+// One stable query chain so tests can program the profile lookup result.
+const mockSingle = jest.fn()
+const mockQuery: any = {
+  select: jest.fn(() => mockQuery),
+  eq: jest.fn(() => mockQuery),
+  single: mockSingle,
+}
 const mockSupabase = {
   auth: {
     signInWithPassword: jest.fn(),
@@ -12,263 +21,179 @@ const mockSupabase = {
     getSession: jest.fn(),
     onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })),
   },
-  from: jest.fn(() => ({
-    select: jest.fn().mockReturnThis(),
-    eq: jest.fn().mockReturnThis(),
-    single: jest.fn(),
-  })),
+  from: jest.fn(() => mockQuery),
 }
 
-jest.mock('@supabase/supabase-js', () => ({
-  createClient: jest.fn(() => mockSupabase),
+// lib/auth and AuthProvider share the app's single browser client from lib/supabase.
+// jest.mock factories are hoisted above the consts: read them lazily.
+jest.mock('../../lib/supabase', () => ({
+  get supabase() {
+    return mockSupabase
+  },
 }))
 
-// Test component to access auth context
+import { AuthProvider, useAuth } from '../../components/AuthProvider'
+import {
+  clearProfileCache,
+  getCurrentProfile,
+  isCurrentUserAdmin,
+  signIn,
+  signOut,
+  signUp,
+} from '../../lib/auth'
+
 function TestComponent() {
   const { user, profile, loading, signOut } = useAuth()
-  
+
   return (
     <div>
       <div data-testid="loading">{loading ? 'Loading' : 'Not Loading'}</div>
       <div data-testid="user">{user ? user.email : 'No User'}</div>
       <div data-testid="profile">{profile ? profile.full_name : 'No Profile'}</div>
-      <button onClick={signOut} data-testid="signout">Sign Out</button>
+      <button onClick={() => signOut().catch(() => {})} data-testid="signout">Sign Out</button>
     </div>
   )
 }
 
+const signedIn = (user: { id: string; email: string }) =>
+  mockSupabase.auth.getSession.mockResolvedValue({ data: { session: { user } }, error: null })
+
 describe('Authentication', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    clearProfileCache()
+    mockSupabase.auth.onAuthStateChange.mockImplementation(() => ({
+      data: { subscription: { unsubscribe: jest.fn() } },
+    }))
   })
 
   describe('signIn', () => {
-    test('user can sign in with valid credentials', async () => {
+    test('signs in with valid credentials', async () => {
       const mockUser = { id: '1', email: 'test@example.com' }
-      const mockSession = { user: mockUser }
-      
       mockSupabase.auth.signInWithPassword.mockResolvedValue({
-        data: { user: mockUser, session: mockSession },
+        data: { user: mockUser, session: { user: mockUser } },
         error: null,
       })
 
       const result = await signIn('test@example.com', 'password123')
-      
+
       expect(mockSupabase.auth.signInWithPassword).toHaveBeenCalledWith({
         email: 'test@example.com',
         password: 'password123',
       })
       expect(result.data?.user).toEqual(mockUser)
+      expect(result.error).toBeNull()
     })
 
-    test('user cannot sign in with invalid credentials', async () => {
-      mockSupabase.auth.signInWithPassword.mockResolvedValue({
-        data: { user: null, session: null },
-        error: { message: 'Invalid login credentials' },
-      })
+    test.each(['Invalid login credentials', 'Email not confirmed', 'Too many requests'])(
+      'rethrows the Supabase error as-is for the login page to translate (%s)',
+      async message => {
+        mockSupabase.auth.signInWithPassword.mockResolvedValue({
+          data: { user: null, session: null },
+          error: { message },
+        })
 
-      await expect(signIn('test@example.com', 'wrongpassword')).rejects.toThrow(
-        'Invalid email or password. Please check your credentials and try again.'
-      )
-    })
-
-    test('handles email not confirmed error', async () => {
-      mockSupabase.auth.signInWithPassword.mockResolvedValue({
-        data: { user: null, session: null },
-        error: { message: 'Email not confirmed' },
-      })
-
-      await expect(signIn('test@example.com', 'password123')).rejects.toThrow(
-        'Please check your email and confirm your account before signing in.'
-      )
-    })
-
-    test('handles too many requests error', async () => {
-      mockSupabase.auth.signInWithPassword.mockResolvedValue({
-        data: { user: null, session: null },
-        error: { message: 'Too many requests' },
-      })
-
-      await expect(signIn('test@example.com', 'password123')).rejects.toThrow(
-        'Too many login attempts. Please wait a moment before trying again.'
-      )
-    })
+        await expect(signIn('test@example.com', 'password123')).rejects.toEqual({ message })
+      }
+    )
   })
 
   describe('signUp', () => {
-    test('user can sign up with valid information', async () => {
+    test('signs up with email and password', async () => {
       const mockUser = { id: '1', email: 'new@example.com' }
-      
-      mockSupabase.auth.signUp.mockResolvedValue({
-        data: { user: mockUser },
-        error: null,
-      })
+      mockSupabase.auth.signUp.mockResolvedValue({ data: { user: mockUser }, error: null })
 
       const result = await signUp('new@example.com', 'password123')
-      
+
       expect(mockSupabase.auth.signUp).toHaveBeenCalledWith({
         email: 'new@example.com',
         password: 'password123',
-        options: {
-          data: {
-            full_name: 'John Doe',
-            role: 'client',
-          },
-        },
       })
       expect(result.data?.user).toEqual(mockUser)
     })
 
-    test('user can sign up as admin', async () => {
-      const mockUser = { id: '1', email: 'admin@example.com' }
-      
-      mockSupabase.auth.signUp.mockResolvedValue({
-        data: { user: mockUser },
-        error: null,
-      })
+    test('returns (does not throw) the sign up error', async () => {
+      const error = { message: 'User already registered' }
+      mockSupabase.auth.signUp.mockResolvedValue({ data: { user: null }, error })
 
-      await signUp('admin@example.com', 'password123')
-      
-      expect(mockSupabase.auth.signUp).toHaveBeenCalledWith({
-        email: 'admin@example.com',
-        password: 'password123',
-        options: {
-          data: {
-            full_name: 'Admin User',
-            role: 'admin',
-          },
-        },
-      })
-    })
-
-    test('handles sign up error', async () => {
-      mockSupabase.auth.signUp.mockResolvedValue({
-        data: { user: null },
-        error: { message: 'User already registered' },
-      })
-
-      await expect(signUp('existing@example.com', 'password123')).rejects.toThrow(
-        'User already registered'
-      )
+      await expect(signUp('existing@example.com', 'password123')).resolves.toEqual({ data: null, error })
     })
   })
 
   describe('signOut', () => {
-    test('user can sign out successfully', async () => {
-      mockSupabase.auth.signOut.mockResolvedValue({
-        error: null,
-      })
+    test('signs out and clears the persisted profile cache', async () => {
+      mockSupabase.auth.signOut.mockResolvedValue({ error: null })
 
-      await signOut()
-      
+      await expect(signOut()).resolves.toEqual({ error: null })
+
       expect(mockSupabase.auth.signOut).toHaveBeenCalled()
+      expect(window.localStorage.removeItem).toHaveBeenCalledWith('profile_cache')
     })
 
-    test('handles sign out error', async () => {
-      mockSupabase.auth.signOut.mockResolvedValue({
-        error: { message: 'Sign out failed' },
-      })
+    test('returns (does not throw) the sign out error', async () => {
+      const error = { message: 'Sign out failed' }
+      mockSupabase.auth.signOut.mockResolvedValue({ error })
 
-      await expect(signOut()).rejects.toThrow('Sign out failed')
+      await expect(signOut()).resolves.toEqual({ error })
     })
   })
 
   describe('getCurrentProfile', () => {
-    test('returns profile for authenticated user', async () => {
-      const mockUser = { id: '1', email: 'test@example.com' }
+    test('returns the profile for an authenticated user', async () => {
       const mockProfile = { id: '1', full_name: 'Test User', role: 'client' }
-      
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: { user: mockUser } },
-        error: null,
-      })
-      
-      mockSupabase.from().select().eq().single.mockResolvedValue({
-        data: mockProfile,
-        error: null,
-      })
+      signedIn({ id: '1', email: 'test@example.com' })
+      mockSingle.mockResolvedValue({ data: mockProfile, error: null })
 
-      const profile = await getCurrentProfile()
-      
-      expect(profile).toEqual(mockProfile)
+      expect(await getCurrentProfile()).toEqual(mockProfile)
+      expect(mockSupabase.from).toHaveBeenCalledWith('profiles')
+      expect(mockQuery.eq).toHaveBeenCalledWith('id', '1')
     })
 
-    test('returns null for unauthenticated user', async () => {
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: null },
-        error: null,
-      })
+    test('serves a repeated lookup from the cache', async () => {
+      const mockProfile = { id: '1', full_name: 'Test User', role: 'client' }
+      signedIn({ id: '1', email: 'test@example.com' })
+      mockSingle.mockResolvedValue({ data: mockProfile, error: null })
 
-      const profile = await getCurrentProfile()
-      
-      expect(profile).toBeNull()
+      await getCurrentProfile()
+      await getCurrentProfile()
+
+      expect(mockSingle).toHaveBeenCalledTimes(1)
     })
 
-    test('handles profile fetch error', async () => {
-      const mockUser = { id: '1', email: 'test@example.com' }
-      
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: { user: mockUser } },
-        error: null,
-      })
-      
-      mockSupabase.from().select().eq().single.mockResolvedValue({
-        data: null,
-        error: { message: 'Profile not found' },
-      })
+    test('returns null for an unauthenticated user', async () => {
+      mockSupabase.auth.getSession.mockResolvedValue({ data: { session: null }, error: null })
 
-      const profile = await getCurrentProfile()
-      
-      expect(profile).toBeNull()
+      expect(await getCurrentProfile()).toBeNull()
+      expect(mockSupabase.from).not.toHaveBeenCalled()
+    })
+
+    test('returns null when the profile is not found', async () => {
+      signedIn({ id: '1', email: 'test@example.com' })
+      mockSingle.mockResolvedValue({ data: null, error: { code: 'PGRST116', message: 'Profile not found' } })
+
+      expect(await getCurrentProfile()).toBeNull()
     })
   })
 
   describe('isCurrentUserAdmin', () => {
-    test('returns true for admin user', async () => {
-      const mockUser = { id: '1', email: 'admin@example.com' }
-      const mockProfile = { id: '1', full_name: 'Admin User', role: 'admin' }
-      
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: { user: mockUser } },
-        error: null,
-      })
-      
-      mockSupabase.from().select().eq().single.mockResolvedValue({
-        data: mockProfile,
-        error: null,
-      })
+    test('returns true for an admin user', async () => {
+      signedIn({ id: 'admin-1', email: 'admin@example.com' })
+      mockSingle.mockResolvedValue({ data: { id: 'admin-1', full_name: 'Admin User', role: 'admin' }, error: null })
 
-      const isAdmin = await isCurrentUserAdmin()
-      
-      expect(isAdmin).toBe(true)
+      expect(await isCurrentUserAdmin()).toBe(true)
     })
 
-    test('returns false for client user', async () => {
-      const mockUser = { id: '1', email: 'client@example.com' }
-      const mockProfile = { id: '1', full_name: 'Client User', role: 'client' }
-      
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: { user: mockUser } },
-        error: null,
-      })
-      
-      mockSupabase.from().select().eq().single.mockResolvedValue({
-        data: mockProfile,
-        error: null,
-      })
+    test('returns false for a client user', async () => {
+      signedIn({ id: 'client-1', email: 'client@example.com' })
+      mockSingle.mockResolvedValue({ data: { id: 'client-1', full_name: 'Client User', role: 'client' }, error: null })
 
-      const isAdmin = await isCurrentUserAdmin()
-      
-      expect(isAdmin).toBe(false)
+      expect(await isCurrentUserAdmin()).toBe(false)
     })
   })
 
   describe('AuthProvider', () => {
-    test('renders with loading state initially', () => {
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: null },
-        error: null,
-      })
+    test('renders with loading state initially', async () => {
+      mockSupabase.auth.getSession.mockResolvedValue({ data: { session: null }, error: null })
 
       render(
         <AuthProvider>
@@ -277,21 +202,15 @@ describe('Authentication', () => {
       )
 
       expect(screen.getByTestId('loading')).toHaveTextContent('Loading')
+      // Let initialization settle so its state updates happen inside the test.
+      await waitFor(() => {
+        expect(screen.getByTestId('loading')).toHaveTextContent('Not Loading')
+      })
     })
 
-    test('updates state when user signs in', async () => {
-      const mockUser = { id: '1', email: 'test@example.com' }
-      const mockProfile = { id: '1', full_name: 'Test User', role: 'client' }
-      
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: { user: mockUser } },
-        error: null,
-      })
-      
-      mockSupabase.from().select().eq().single.mockResolvedValue({
-        data: mockProfile,
-        error: null,
-      })
+    test('loads the session user and profile', async () => {
+      signedIn({ id: '1', email: 'test@example.com' })
+      mockSingle.mockResolvedValue({ data: { id: '1', full_name: 'Test User', role: 'client' }, error: null })
 
       render(
         <AuthProvider>
@@ -302,27 +221,14 @@ describe('Authentication', () => {
       await waitFor(() => {
         expect(screen.getByTestId('loading')).toHaveTextContent('Not Loading')
       })
-
-      await waitFor(() => {
-        expect(screen.getByTestId('user')).toHaveTextContent('test@example.com')
-      })
-
-      await waitFor(() => {
-        expect(screen.getByTestId('profile')).toHaveTextContent('Test User')
-      })
+      expect(screen.getByTestId('user')).toHaveTextContent('test@example.com')
+      expect(screen.getByTestId('profile')).toHaveTextContent('Test User')
     })
 
-    test('handles sign out', async () => {
-      const mockUser = { id: '1', email: 'test@example.com' }
-      
-      mockSupabase.auth.getSession.mockResolvedValue({
-        data: { session: { user: mockUser } },
-        error: null,
-      })
-      
-      mockSupabase.auth.signOut.mockResolvedValue({
-        error: null,
-      })
+    test('clears the user on sign out', async () => {
+      signedIn({ id: '1', email: 'test@example.com' })
+      mockSingle.mockResolvedValue({ data: { id: '1', full_name: 'Test User', role: 'client' }, error: null })
+      mockSupabase.auth.signOut.mockResolvedValue({ error: null })
 
       render(
         <AuthProvider>
@@ -339,6 +245,7 @@ describe('Authentication', () => {
       await waitFor(() => {
         expect(screen.getByTestId('user')).toHaveTextContent('No User')
       })
+      expect(mockSupabase.auth.signOut).toHaveBeenCalled()
     })
   })
-}) 
+})
