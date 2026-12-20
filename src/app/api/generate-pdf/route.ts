@@ -4530,11 +4530,19 @@ function renderGeographicHighlightCard(
   `;
 }
 
+/** Identity of a campaign row: id when present, otherwise its name. */
+function highlightCampaignKey(campaign: any): string {
+  const id = campaign?.campaign_id ?? campaign?.campaignId ?? campaign?.id;
+  if (id !== null && id !== undefined && String(id) !== '') return `id:${String(id)}`;
+  return `name:${getCampaignName(campaign)}`;
+}
+
 function resolveThirdHighlightCard(
   reportData: ReportData,
   platform: ReportPlatform,
   rows: any[],
   byRoas: any[],
+  shownCampaignKeys: Set<string> = new Set(),
 ): string {
   const geo = aggregateGeographicHighlights(reportData, platform);
   if (geo.topForeign && geo.foreignShare >= INTERNATIONAL_SIGNAL_MIN_SHARE) {
@@ -4559,8 +4567,11 @@ function resolveThirdHighlightCard(
       'Udział regionu',
     );
   }
-  if (byRoas[0]) {
-    return renderCampaignHighlightCard(reportData, platform, 'Best ROAS', byRoas[0]);
+  // The best-ROAS campaign is often the same one already shown as the top
+  // booking driver; never repeat a campaign card.
+  const bestRoas = byRoas.find((row) => !shownCampaignKeys.has(highlightCampaignKey(row)));
+  if (bestRoas) {
+    return renderCampaignHighlightCard(reportData, platform, 'Best ROAS', bestRoas);
   }
   return '';
 }
@@ -4575,18 +4586,22 @@ function campaignHighlightCards(reportData: ReportData, platform: ReportPlatform
   const campaignCards = platform === 'google'
     ? [
         { title: 'Top booking driver', campaign: byReservations[0] },
-        { title: 'Highest booking value', campaign: byValue.find((row) => row !== byReservations[0]) || byValue[0] },
+        { title: 'Highest booking value', campaign: byValue.find((row) => highlightCampaignKey(row) !== highlightCampaignKey(byReservations[0])) || byValue[0] },
       ]
     : [
         { title: 'Top booking driver', campaign: byReservations[0] },
         { title: 'Highest traffic', campaign: byTraffic[0] },
       ];
 
+  // Compare by campaign id/name, not object identity: two rows of the same
+  // campaign must still produce a single card.
   const uniqueCampaignCards = campaignCards
     .filter((candidate) => candidate.campaign)
-    .filter((candidate, idx, arr) => arr.findIndex((item) => item.campaign === candidate.campaign) === idx);
+    .filter((candidate, idx, arr) =>
+      arr.findIndex((item) => highlightCampaignKey(item.campaign) === highlightCampaignKey(candidate.campaign)) === idx);
 
-  const thirdCard = resolveThirdHighlightCard(reportData, platform, rows, byRoas);
+  const shownCampaignKeys = new Set(uniqueCampaignCards.map(({ campaign }) => highlightCampaignKey(campaign)));
+  const thirdCard = resolveThirdHighlightCard(reportData, platform, rows, byRoas, shownCampaignKeys);
   const cardsHtml = [
     ...uniqueCampaignCards.map(({ title, campaign }) => renderCampaignHighlightCard(reportData, platform, title, campaign)),
     thirdCard,

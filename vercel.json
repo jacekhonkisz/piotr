@@ -33,6 +33,10 @@
       "schedule": "45 1 * * *"
     },
     {
+      "path": "/api/automated/daily-kpi-collection-batched?offset=20&limit=5",
+      "schedule": "55 1 * * *"
+    },
+    {
       "path": "/api/automated/google-ads-daily-collection",
       "schedule": "15 2 * * *"
     },
